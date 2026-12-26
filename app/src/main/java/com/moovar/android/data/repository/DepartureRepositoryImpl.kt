@@ -7,6 +7,7 @@ import com.moovar.android.core.database.dao.LineDao
 import com.moovar.android.core.database.dao.StationDao
 import com.moovar.android.core.domain.model.Coordinates
 import com.moovar.android.core.domain.model.Departure
+import com.moovar.android.core.domain.model.DepartureMode
 import com.moovar.android.core.domain.model.JourneyDetails
 import com.moovar.android.core.domain.model.JourneyStop
 import com.moovar.android.core.domain.model.NetworkType
@@ -18,6 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -41,6 +43,8 @@ class DepartureRepositoryImpl @Inject constructor(
         private const val TAG = "DepartureRepoImpl"
         private val ARGENTINA_ZONE = ZoneId.of("America/Argentina/Buenos_Aires")
         private val TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm")
+        private val DATE_API_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+        private val DATE_DISPLAY_FORMATTER = DateTimeFormatter.ofPattern("dd/MM")
 
         private val WHITESPACE_REGEX = Regex("\\s+")
         private val PARENTHESES_REGEX = Regex("\\s*\\([^)]*\\)")
@@ -428,7 +432,8 @@ class DepartureRepositoryImpl @Inject constructor(
     override suspend fun getDepartures(
         originId: String,
         destinationId: String?,
-        departureTime: LocalDateTime
+        departureTime: LocalDateTime,
+        mode: DepartureMode
     ): Result<List<Departure>> = withContext(Dispatchers.IO) {
         ensureStationCoordsCache()
         val originStation = stationDao.getById(originId)
@@ -447,6 +452,16 @@ class DepartureRepositoryImpl @Inject constructor(
         }
 
         // 2. OFFICIAL SOFSE TRAINS (Mitre, Roca, Sarmiento, San Martín, Belgrano Sur, Tren de la Costa)
+        if (mode == DepartureMode.SCHEDULED) {
+            return@withContext getScheduledDepartures(
+                originStation = originStation,
+                destStation = destStation,
+                branch = branch,
+                branchDisplayName = branchDisplayName,
+                departureTime = departureTime
+            )
+        }
+
         try {
             val sofseStationId = resolveSofseStationId(originStation)
                 ?: return@withContext Result.Error("Estación no encontrada en los servidores de SOFSE")
@@ -489,6 +504,221 @@ class DepartureRepositoryImpl @Inject constructor(
         } catch (e: Exception) {
             Log.w(TAG, "SOFSE API call failed for ${originStation.name}: ${e.message}", e)
             Result.Error("Error de conexión con SOFSE")
+        }
+    }
+
+    private suspend fun getScheduledDepartures(
+        originStation: com.moovar.android.core.database.entity.StationEntity,
+        destStation: com.moovar.android.core.database.entity.StationEntity?,
+        branch: com.moovar.android.core.database.entity.BranchEntity?,
+        branchDisplayName: String,
+        departureTime: LocalDateTime
+    ): Result<List<Departure>> {
+        if (destStation != null && originStation.id == destStation.id) {
+            return Result.Error("La estación de origen y destino no pueden ser la misma")
+        }
+
+        return try {
+            val originSofseId = resolveSofseStationId(originStation)
+                ?: return Result.Error("Estación de origen no encontrada en los servidores de SOFSE")
+            val destSofseId = destStation?.let { resolveSofseStationId(it) }
+
+            if (destSofseId != null && originSofseId == destSofseId) {
+                return Result.Error("La estación de origen y destino no pueden ser la misma")
+            }
+
+            val fecha = departureTime.format(DATE_API_FORMATTER)
+            val hora = departureTime.format(TIME_FORMATTER)
+            val displayDate = departureTime.format(DATE_DISPLAY_FORMATTER)
+
+            // Leave cantidad=null because SOFSE applies cantidad BEFORE filtering by hasta
+            val arribosResponse = sofseApiService.getArribos(
+                stationId = originSofseId,
+                fecha = fecha,
+                hora = hora,
+                hasta = destSofseId
+            )
+
+            if (arribosResponse.results.isEmpty()) {
+                val destText = if (destStation != null) " hacia ${destStation.name}" else ""
+                return Result.Error(
+                    "No hay servicios programados$destText para el $displayDate a las $hora hs. Trenes Argentinos publica horarios con algunos días de anticipación."
+                )
+            }
+
+            val sortedResults = arribosResponse.results.sortedBy { item ->
+                val iso = item.arribo?.salida?.programada ?: item.arribo?.llegada?.programada
+                if (!iso.isNullOrBlank()) {
+                    try { Instant.parse(iso).toEpochMilli() } catch (_: Exception) { Long.MAX_VALUE }
+                } else {
+                    Long.MAX_VALUE
+                }
+            }
+
+            val scheduledDepartures = sortedResults.mapIndexedNotNull { index, result ->
+                mapScheduledSofseResultToDeparture(
+                    result = result,
+                    index = index,
+                    fecha = fecha,
+                    displayDate = displayDate,
+                    requestedTime = hora,
+                    originStation = originStation,
+                    originSofseId = originSofseId,
+                    destStation = destStation,
+                    destSofseId = destSofseId,
+                    branch = branch,
+                    branchDisplayName = branchDisplayName
+                )
+            }
+
+            if (scheduledDepartures.isNotEmpty()) {
+                Result.Success(scheduledDepartures)
+            } else {
+                Result.Error("No se encontraron servicios programados hacia ese destino para la fecha y hora seleccionadas")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "SOFSE scheduled API call failed for ${originStation.name}: ${e.message}", e)
+            Result.Error("Error de conexión con SOFSE")
+        }
+    }
+
+    private fun mapScheduledSofseResultToDeparture(
+        result: com.moovar.android.core.network.sofse.dto.ArriboResultDto,
+        index: Int,
+        fecha: String,
+        displayDate: String,
+        requestedTime: String,
+        originStation: com.moovar.android.core.database.entity.StationEntity,
+        originSofseId: String,
+        destStation: com.moovar.android.core.database.entity.StationEntity?,
+        destSofseId: String?,
+        branch: com.moovar.android.core.database.entity.BranchEntity?,
+        branchDisplayName: String
+    ): Departure? {
+        val arribo = result.arribo ?: return null
+        val servicio = result.servicio ?: return null
+
+        val targetDest = servicio.hasta?.estacion?.nombre
+            ?: servicio.hasta?.nombre
+            ?: servicio.estaciones.lastOrNull()?.nombre
+            ?: branch?.destinationTerminus
+            ?: "Terminal"
+
+        val normDest = normalizeTerminus(targetDest)
+        val normOrigin = normalizeTerminus(originStation.name)
+        if (normDest == normOrigin || (normOrigin.isNotEmpty() && normDest.isNotEmpty() && normOrigin.contains(normDest))) {
+            return null
+        }
+
+        val rawOriginIso = arribo.salida?.programada ?: arribo.llegada?.programada
+        val scheduledTime = formatIsoTimeToLocal(rawOriginIso) ?: requestedTime
+        val estaciones = servicio.estaciones
+
+        var arrivalTimeAtDestination: String? = null
+        var travelDurationMinutes: Int? = null
+
+        if (destStation != null) {
+            val originSofseIdInt = originSofseId.toIntOrNull()
+            val destSofseIdInt = destSofseId?.toIntOrNull()
+            val originIdx = findStopIndex(estaciones, originSofseIdInt, originStation.name)
+            val destIdx = findStopIndex(estaciones, destSofseIdInt, destStation.name)
+            val destNorm = normalizeTerminus(destStation.name)
+            val matchesTerminus = destNorm.isNotEmpty() && (normDest.contains(destNorm) || destNorm.contains(normDest))
+
+            if (destSofseId == null) {
+                val reachesDest = (destIdx >= 0 && (originIdx == -1 || destIdx > originIdx)) || matchesTerminus
+                if (!reachesDest) return null
+            }
+
+            val destStop = if (destIdx >= 0 && (originIdx == -1 || destIdx > originIdx)) estaciones[destIdx] else null
+            val rawDestIso = destStop?.llegada?.programada ?: destStop?.salida?.programada
+            arrivalTimeAtDestination = formatIsoTimeToLocal(rawDestIso)
+
+            if (!rawOriginIso.isNullOrBlank() && !rawDestIso.isNullOrBlank()) {
+                try {
+                    val originInstant = Instant.parse(rawOriginIso)
+                    val destInstant = Instant.parse(rawDestIso)
+                    travelDurationMinutes = Duration.between(originInstant, destInstant)
+                        .toMinutes()
+                        .toInt()
+                        .takeIf { it > 0 }
+                } catch (_: Exception) {
+                    // Ignore duration parsing errors
+                }
+            }
+        }
+
+        val platform = arribo.anden?.nombre?.let { "Andén $it" } ?: "-"
+        val isCancelled = servicio.cancelacion != null
+        val serviceType = servicio.tipo?.nombre?.takeIf {
+            it.isNotBlank() && !it.equals("Normal", ignoreCase = true)
+        } ?: if (servicio.equipo?.esElectrico == 0) "Diésel" else "Regular"
+        val status = if (isCancelled) "CANCELADO" else "Programado · $displayDate"
+        val directionLabel = "Sentido $targetDest"
+
+        val safeDest = targetDest.replace("/", "-")
+        val safeServiceId = "sched___${servicio.numero ?: index}___${fecha}___${branch?.id ?: ""}___${safeDest}___${originStation.id}___${scheduledTime}"
+
+        if (estaciones.isNotEmpty()) {
+            val stops = estaciones.mapIndexed { idx, est ->
+                val rawStopIso = est.salida?.programada ?: est.llegada?.programada
+                val stopCoords = est.nombre?.let { findStationCoordinates(it, originStation.lineId, est.idElemento) }
+                JourneyStop(
+                    stationName = est.nombre ?: "Estación",
+                    scheduledTime = formatIsoTimeToLocal(rawStopIso),
+                    stopState = StopState.FUTURE,
+                    isTerminus = (idx == 0 || idx == estaciones.lastIndex),
+                    coordinates = stopCoords
+                )
+            }
+            val journeyDetails = JourneyDetails(
+                branchName = servicio.ramal?.nombre ?: branchDisplayName,
+                serviceType = serviceType,
+                destination = targetDest,
+                platform = platform,
+                departureTime = scheduledTime,
+                currentStatus = status,
+                stops = stops,
+                trainCoordinates = null
+            )
+            journeyDetailsCache.put(safeServiceId, journeyDetails)
+        }
+
+        return Departure(
+            serviceId = safeServiceId,
+            branchName = servicio.ramal?.nombre ?: branchDisplayName,
+            destination = targetDest,
+            minutesAway = if (isCancelled) 0 else maxOf(0, Math.round((arribo.segundos ?: 0) / 60.0).toInt()),
+            scheduledTime = scheduledTime,
+            platform = if (isCancelled) "-" else platform,
+            serviceType = serviceType,
+            status = status,
+            vehicleCoordinates = null,
+            networkType = NetworkType.TREN,
+            isTerminus = originStation.isTerminus,
+            direction = directionLabel,
+            isCancelled = isCancelled,
+            isScheduled = true,
+            arrivalTimeAtDestination = arrivalTimeAtDestination,
+            travelDurationMinutes = travelDurationMinutes
+        )
+    }
+
+    private fun findStopIndex(
+        estaciones: List<com.moovar.android.core.network.sofse.dto.EstacionParadaDto>,
+        sofseId: Int?,
+        stationName: String
+    ): Int {
+        if (sofseId != null) {
+            val byId = estaciones.indexOfFirst { it.idElemento == sofseId }
+            if (byId >= 0) return byId
+        }
+        val normTarget = normalizeTerminus(stationName)
+        if (normTarget.isEmpty()) return -1
+        return estaciones.indexOfFirst { est ->
+            val estName = est.nombre ?: return@indexOfFirst false
+            val estNorm = normalizeTerminus(estName)
+            estNorm == normTarget || estNorm.contains(normTarget) || normTarget.contains(estNorm)
         }
     }
 
@@ -560,7 +790,11 @@ class DepartureRepositoryImpl @Inject constructor(
         val scheduledTime = formatIsoTimeToLocal(rawIso) ?: "En viaje"
         val estimatedTime = formatIsoTimeToLocal(arribo.salida?.estimada ?: arribo.llegada?.estimada)
 
-        val targetDest = servicio.hasta?.estacion?.nombre ?: branch?.destinationTerminus ?: "Terminal"
+        val targetDest = servicio.hasta?.estacion?.nombre
+            ?: servicio.hasta?.nombre
+            ?: servicio.estaciones.lastOrNull()?.nombre
+            ?: branch?.destinationTerminus
+            ?: "Terminal"
         val normDest = normalizeTerminus(targetDest)
         val normOrigin = normalizeTerminus(originStation.name)
         if (normDest == normOrigin || (normOrigin.isNotEmpty() && normDest.isNotEmpty() && normOrigin.contains(normDest))) {
@@ -586,7 +820,8 @@ class DepartureRepositoryImpl @Inject constructor(
         val safePlatform = platform.replace("/", "-")
         val safeServiceType = serviceType.replace("/", "-")
         val safeStatus = status.replace("/", "-")
-        val safeServiceId = "srv___${branch?.id ?: ""}___${safeDest}___${originStation.id}___${minutesAway}___${scheduledTime}___${safePlatform}___${safeServiceType}___${safeStatus}___$isCancelled"
+        val numeroSuffix = servicio.numero?.let { "___$it" } ?: ""
+        val safeServiceId = "srv___${branch?.id ?: ""}___${safeDest}___${originStation.id}___${minutesAway}___${scheduledTime}___${safePlatform}___${safeServiceType}___${safeStatus}___$isCancelled$numeroSuffix"
 
         // Map and cache real official SOFSE station stops sequence
         val estaciones = servicio.estaciones

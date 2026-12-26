@@ -25,6 +25,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
 
 class AlertRepositoryTest {
 
@@ -126,6 +129,43 @@ class AlertRepositoryTest {
         assertEquals(AlertSeverity.CRITICAL, list[0].severity)
         assertEquals("mitre", list[0].lineId)
     }
+
+    @Test
+    fun refreshAlerts_futureInterruptionNotice_classifiedAsInfoEvenIfCriticalOrden() = runTest {
+        repository.clock = Clock.fixed(
+            Instant.parse("2026-12-26T01:30:00Z"),
+            ZoneId.of("America/Argentina/Buenos_Aires")
+        )
+        fakeSofseApiService.gerencias = listOf(
+            GerenciaDto(
+                5, 1, "Mitre", GerenciaEstadoDto(13, "Alertas por ramal", "#435a6c"),
+                listOf(
+                    SofseAlertaDto(
+                        id = 101362,
+                        lineaId = 5,
+                        ramalId = null,
+                        estacionId = null,
+                        sentido = null,
+                        contenido = "De lunes 4/1 al martes 9/2 inclusive el servicio Retiro - Tigre estará interrumpido por obras en zona de vías.",
+                        habilitado = 1,
+                        vigenciaDesde = "2026-12-22 12:44:00",
+                        vigenciaHasta = "2027-02-09 23:59:00",
+                        criticidadOrden = 1,
+                        criticidadColorFondo = "#c9302c",
+                        criticidadColorTexto = "#ffffff"
+                    )
+                )
+            )
+        )
+        fakeSofseApiService.ramalesByGerencia[5] = emptyList()
+
+        repository.refreshAlerts()
+
+        assertEquals(1, fakeAlertDao.alerts.size)
+        val alert = fakeAlertDao.alerts.first()
+        assertEquals("mitre", alert.lineId)
+        assertEquals(com.moovar.android.core.database.entity.AlertSeverity.INFO, alert.severity)
+    }
 }
 
 private class FakeAlertTestDao : AlertDao {
@@ -164,7 +204,13 @@ private class FakeSofseAlertTestService : SofseApiService {
     override suspend fun getRamales(idGerencia: Int?): List<RamalDto> =
         if (idGerencia != null) ramalesByGerencia[idGerencia] ?: emptyList() else ramalesByGerencia.values.flatten()
     override suspend fun getEstaciones(nombre: String?, idRamal: Int?): List<EstacionDto> = emptyList()
-    override suspend fun getArribos(stationId: String): ArribosResponseDto = ArribosResponseDto()
+    override suspend fun getArribos(
+        stationId: String,
+        fecha: String?,
+        hora: String?,
+        hasta: String?,
+        cantidad: Int?
+    ): ArribosResponseDto = ArribosResponseDto()
     override suspend fun getLineas(): List<LineStatusDto> = emptyList()
     override suspend fun getProximos(originId: String, destinationId: String): List<DepartureDto> = emptyList()
     override suspend fun getRecorrido(serviceId: String): JourneyDto = JourneyDto("", "", emptyList())

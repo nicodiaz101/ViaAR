@@ -52,8 +52,6 @@ class LineRepositoryImpl @Inject constructor(
         )
         private val HIDDEN_LINE_IDS = setOf("belgrano_norte", "urquiza")
 
-        private val DATE_REGEX = Regex("""\b(\d{1,2})/(\d{1,2})\b""")
-        private val HASTA_REGEX = Regex("""(?i)hasta el \d{1,2}/\d{1,2}""")
         private val SINGLE_SERVICE_REGEX = Regex("""(?i)el tren de las?\s*(\d{1,2}):(\d{2})""")
     }
 
@@ -150,7 +148,7 @@ class LineRepositoryImpl @Inject constructor(
                                     // On network error, retain existing status instead of declaring it NORMAL
                                     entity
                                 } else {
-                                    val lineAlerts = gerencia.alerta.filterNot { isCudAlert(it.contenido) }
+                                    val lineAlerts = gerencia.alerta.filterNot { SofseAlertClassifier.isCudAlert(it.contenido) }
                                     val (newStatus, newMsg) = evaluateLine(ramales, lineAlerts)
 
                                     entity.copy(
@@ -180,7 +178,7 @@ class LineRepositoryImpl @Inject constructor(
         lineAlerts: List<SofseAlertaDto>
     ): Pair<com.moovar.android.core.database.entity.LineStatus, String> {
         val ramalCats = ramales.map { evaluateRamal(it) }
-        val lineCatList = lineAlerts.map { classifyAlert(it.contenido) }
+        val lineCatList = lineAlerts.map { classifyAlert(it) }
 
         val interruptedCount = ramalCats.count { it == AlertCategory.INTERRUPTED }
         val limitedCount = ramalCats.count { it == AlertCategory.LIMITED_ROUTE }
@@ -188,21 +186,29 @@ class LineRepositoryImpl @Inject constructor(
         val delayCount = ramalCats.count { it == AlertCategory.DELAY }
         val holidayCount = ramalCats.count { it == AlertCategory.HOLIDAY_SCHEDULE } +
                 lineCatList.count { it == AlertCategory.HOLIDAY_SCHEDULE }
-        val futureWorksCount = ramalCats.count { it == AlertCategory.FUTURE_SCHEDULED } +
-                lineCatList.count { it == AlertCategory.FUTURE_SCHEDULED }
+        val ramalFutureCount = ramalCats.count { it == AlertCategory.FUTURE_SCHEDULED }
+        val lineFutureCount = lineCatList.count { it == AlertCategory.FUTURE_SCHEDULED }
         val infoWorksCount = ramalCats.count { it == AlertCategory.INFO_WORKS } +
                 lineCatList.count { it == AlertCategory.INFO_WORKS }
 
-        // Total Line Interruption: All ramales interrupted or line-level alert says interrupted
+        val hasTotalLineInterruption = lineAlerts.zip(lineCatList).any { (alert, cat) ->
+            cat == AlertCategory.INTERRUPTED && !SofseAlertClassifier.isBranchScopedLineAlert(alert.contenido, ramales.size)
+        }
+        val hasPartialLineInterruption = lineAlerts.zip(lineCatList).any { (alert, cat) ->
+            cat == AlertCategory.INTERRUPTED && SofseAlertClassifier.isBranchScopedLineAlert(alert.contenido, ramales.size)
+        }
+        val effectiveInterruptedCount = if (hasPartialLineInterruption && interruptedCount == 0) 1 else interruptedCount
+
+        // Total Line Interruption: All ramales interrupted or line-level alert interrupts the entire line
         val isTotalInterruption = (ramales.isNotEmpty() && interruptedCount >= ramales.size) ||
-                (AlertCategory.INTERRUPTED in lineCatList)
+                hasTotalLineInterruption
 
         if (isTotalInterruption) {
             return Pair(com.moovar.android.core.database.entity.LineStatus.SIN_SERVICIO, "Servicio interrumpido")
         }
 
         // Active disruptions happening NOW
-        val hasActiveDisruption = interruptedCount > 0 || limitedCount > 0 || cancelledCount > 0 || delayCount > 0 ||
+        val hasActiveDisruption = effectiveInterruptedCount > 0 || limitedCount > 0 || cancelledCount > 0 || delayCount > 0 ||
                 (AlertCategory.DELAY in lineCatList) || (AlertCategory.LIMITED_ROUTE in lineCatList)
 
         if (hasActiveDisruption) {
@@ -211,26 +217,26 @@ class LineRepositoryImpl @Inject constructor(
 
             val msg = when {
                 // Single issue type
-                interruptedCount > 0 && totalLimited == 0 && cancelledCount == 0 && totalDelays == 0 -> {
-                    if (interruptedCount == 1) "Ramal interrumpido" else "Ramales interrumpidos"
+                effectiveInterruptedCount > 0 && totalLimited == 0 && cancelledCount == 0 && totalDelays == 0 -> {
+                    if (effectiveInterruptedCount == 1) "Ramal interrumpido" else "Ramales interrumpidos"
                 }
-                totalDelays > 0 && interruptedCount == 0 && totalLimited == 0 && cancelledCount == 0 -> {
+                totalDelays > 0 && effectiveInterruptedCount == 0 && totalLimited == 0 && cancelledCount == 0 -> {
                     if (totalDelays == 1) "Ramal con demoras" else "Ramales con demoras"
                 }
-                totalLimited > 0 && interruptedCount == 0 && cancelledCount == 0 && totalDelays == 0 -> {
+                totalLimited > 0 && effectiveInterruptedCount == 0 && cancelledCount == 0 && totalDelays == 0 -> {
                     if (totalLimited == 1) "Ramal con recorrido limitado" else "Ramales con recorrido limitado"
                 }
-                cancelledCount > 0 && interruptedCount == 0 && totalLimited == 0 && totalDelays == 0 -> {
+                cancelledCount > 0 && effectiveInterruptedCount == 0 && totalLimited == 0 && totalDelays == 0 -> {
                     if (cancelledCount == 1) "Cancelaciones en ramal" else "Cancelaciones en varios ramales"
                 }
                 // Mixed combinations
                 totalDelays > 0 && cancelledCount > 0 -> "Demoras y cancelaciones"
-                interruptedCount > 0 && totalDelays > 0 -> {
-                    if (interruptedCount == 1) "Ramal interrumpido y demoras"
+                effectiveInterruptedCount > 0 && totalDelays > 0 -> {
+                    if (effectiveInterruptedCount == 1) "Ramal interrumpido y demoras"
                     else "Ramales interrumpidos y con demoras"
                 }
-                interruptedCount > 0 && totalLimited > 0 -> {
-                    if (interruptedCount == 1) "Ramal interrumpido y recorrido limitado"
+                effectiveInterruptedCount > 0 && totalLimited > 0 -> {
+                    if (effectiveInterruptedCount == 1) "Ramal interrumpido y recorrido limitado"
                     else "Ramales interrumpidos y limitados"
                 }
                 totalLimited > 0 && totalDelays > 0 -> "Demoras y recorrido limitado"
@@ -241,9 +247,16 @@ class LineRepositoryImpl @Inject constructor(
 
         // Holiday / Sunday schedule advisory (AVISO)
         if (holidayCount > 0) {
-            val holidayAlertTexts = (lineAlerts.map { it.contenido } +
-                    ramales.flatMap { r -> r.alerta.orEmpty().map { it.contenido } })
-                .filter { isHolidayScheduleAlert(it) }
+            val today = currentDate()
+            val holidayAlertTexts = (lineAlerts + ramales.flatMap { it.alerta.orEmpty() })
+                .filter {
+                    SofseAlertClassifier.isHolidayScheduleAlert(
+                        content = it.contenido,
+                        today = today,
+                        vigenciaHasta = SofseAlertClassifier.parseVigenciaDate(it.vigenciaHasta)
+                    )
+                }
+                .map { it.contenido }
             val mentionsSunday = holidayAlertTexts.any { it.contains("domingo", ignoreCase = true) }
             val msg = if (mentionsSunday) {
                 "Horarios de domingo por feriado"
@@ -254,10 +267,15 @@ class LineRepositoryImpl @Inject constructor(
         }
 
         // Future Scheduled Works or Info Works (AVISO)
-        if (futureWorksCount > 0 || infoWorksCount > 0) {
+        if (ramalFutureCount > 0 || lineFutureCount > 0 || infoWorksCount > 0) {
+            val lineFutureBranchScoped = lineAlerts.zip(lineCatList).any { (alert, cat) ->
+                cat == AlertCategory.FUTURE_SCHEDULED && SofseAlertClassifier.isBranchScopedLineAlert(alert.contenido, ramales.size)
+            }
             val msg = when {
-                futureWorksCount == 1 -> "Obras programadas en ramal"
-                futureWorksCount > 1 -> "Obras programadas en ramales"
+                ramalFutureCount == 1 -> "Obras programadas en ramal"
+                ramalFutureCount > 1 -> "Obras programadas en ramales"
+                lineFutureCount > 0 && lineFutureBranchScoped -> "Obras programadas en ramal"
+                lineFutureCount > 0 -> "Obras programadas en la línea"
                 else -> "Obras en zona de vías"
             }
             return Pair(com.moovar.android.core.database.entity.LineStatus.AVISO, msg)
@@ -270,10 +288,10 @@ class LineRepositoryImpl @Inject constructor(
         if (ramal.operativo == 0) {
             return AlertCategory.INTERRUPTED
         }
-        val alerts = (ramal.alerta ?: emptyList()).filterNot { isCudAlert(it.contenido) }
+        val alerts = (ramal.alerta ?: emptyList()).filterNot { SofseAlertClassifier.isCudAlert(it.contenido) }
         if (alerts.isEmpty()) return AlertCategory.IGNORED
 
-        val categories = alerts.map { classifyAlert(it.contenido) }
+        val categories = alerts.map { classifyAlert(it) }
         return when {
             AlertCategory.INTERRUPTED in categories -> AlertCategory.INTERRUPTED
             AlertCategory.LIMITED_ROUTE in categories -> AlertCategory.LIMITED_ROUTE
@@ -286,19 +304,22 @@ class LineRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun classifyAlert(alertContent: String): AlertCategory {
-        val clean = alertContent.replace('\u00A0', ' ').trim()
-        if (isCudAlert(clean)) return AlertCategory.IGNORED
+    private fun classifyAlert(alerta: SofseAlertaDto): AlertCategory {
+        val clean = alerta.contenido.replace('\u00A0', ' ').trim()
+        if (SofseAlertClassifier.isCudAlert(clean)) return AlertCategory.IGNORED
+
+        val today = currentDate()
+        val vigenciaHasta = SofseAlertClassifier.parseVigenciaDate(alerta.vigenciaHasta)
 
         // 0. Check if holiday / Sunday schedule advisory
-        if (isHolidayScheduleAlert(clean)) {
+        if (SofseAlertClassifier.isHolidayScheduleAlert(clean, today, vigenciaHasta)) {
             return AlertCategory.HOLIDAY_SCHEDULE
         }
 
         val lower = clean.lowercase()
 
         // 1. Check if future scheduled works/advisory
-        if (isFutureAlert(clean)) {
+        if (SofseAlertClassifier.isFutureAlert(clean, today, vigenciaHasta, alerta.criticidadOrden)) {
             return AlertCategory.FUTURE_SCHEDULED
         }
 
@@ -329,88 +350,10 @@ class LineRepositoryImpl @Inject constructor(
         return AlertCategory.IGNORED
     }
 
-    private fun isHolidayScheduleAlert(content: String): Boolean {
-        if (isCudAlert(content)) return false
-
-        val lower = content.lowercase()
-        val mentionsHoliday = lower.contains("feriado") || lower.contains("feriados")
-        val mentionsSunday = lower.contains("domingo") || lower.contains("domingos")
-        val mentionsSchedule = lower.contains("cronograma") || lower.contains("horario") ||
-                lower.contains("itinerario") || lower.contains("diagrama") || lower.contains("esquema")
-
-        // Direct common phrasing in Trenes Argentinos notices
-        val matchesHolidayPhrasing = lower.contains("cronograma de domingo") || lower.contains("horario de domingo") ||
-            lower.contains("horarios de domingo") || lower.contains("horarios de domingos") ||
-            lower.contains("itinerario de domingo") || lower.contains("diagrama de domingo") ||
-            lower.contains("diagrama de domingos") || lower.contains("itinerario de domingos") ||
-            lower.contains("domingos y feriados") || lower.contains("domingo y feriados") ||
-            lower.contains("domingos y feriado") || lower.contains("cronograma de feriado") ||
-            lower.contains("cronograma por feriado") || lower.contains("horarios de feriado") ||
-            lower.contains("horarios por feriado") || (mentionsHoliday && (mentionsSchedule || mentionsSunday))
-
-        if (!matchesHolidayPhrasing) return false
-
-        // Check if all dates mentioned in the notice are strictly in the past
-        val today = try {
-            LocalDate.now(clock)
-        } catch (_: Exception) {
-            LocalDate.now()
-        }
-        val dateMatches = DATE_REGEX.findAll(content).toList()
-        if (dateMatches.isNotEmpty()) {
-            val parsedDates = dateMatches.mapNotNull { match ->
-                try {
-                    val day = match.groupValues[1].toInt()
-                    val month = match.groupValues[2].toInt()
-                    LocalDate.of(today.year, month, day)
-                } catch (_: Exception) {
-                    null
-                }
-            }
-            if (parsedDates.isNotEmpty() && parsedDates.all { it.isBefore(today) }) {
-                return false
-            }
-        }
-
-        return true
-    }
-
-    private fun isCudAlert(content: String): Boolean {
-        val clean = content.replace('\u00A0', ' ')
-        return clean.contains("CUD", ignoreCase = true) || clean.contains("discapacidad", ignoreCase = true)
-    }
-
-    private fun isFutureAlert(content: String): Boolean {
-        val lower = content.lowercase()
-        if (lower.contains("próximo fin de semana") || lower.contains("proximo fin de semana")) {
-            return true
-        }
-
-        val today = try {
-            LocalDate.now(clock)
-        } catch (e: Exception) {
-            LocalDate.now()
-        }
-
-        val dateMatches = DATE_REGEX.findAll(content).toList()
-        if (dateMatches.isEmpty()) return false
-
-        // Ongoing notice check (e.g. "Hasta el 17/10...")
-        val hasHasta = HASTA_REGEX.containsMatchIn(lower)
-        if (hasHasta) return false
-
-        val parsedDates = dateMatches.mapNotNull { match ->
-            try {
-                val day = match.groupValues[1].toInt()
-                val month = match.groupValues[2].toInt()
-                LocalDate.of(today.year, month, day)
-            } catch (e: Exception) {
-                null
-            }
-        }
-
-        if (parsedDates.isEmpty()) return false
-        return parsedDates.all { it.isAfter(today) }
+    private fun currentDate(): LocalDate = try {
+        LocalDate.now(clock)
+    } catch (_: Exception) {
+        LocalDate.now()
     }
 
     private fun isPastSingleService(content: String): Boolean {

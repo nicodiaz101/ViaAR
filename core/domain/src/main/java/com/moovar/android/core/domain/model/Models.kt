@@ -57,7 +57,10 @@ data class Departure(
     val networkType: NetworkType,
     val isTerminus: Boolean = false,
     val direction: String = "",
-    val isCancelled: Boolean = false
+    val isCancelled: Boolean = false,
+    val isScheduled: Boolean = false,
+    val arrivalTimeAtDestination: String? = null,
+    val travelDurationMinutes: Int? = null
 )
 
 @androidx.compose.runtime.Immutable

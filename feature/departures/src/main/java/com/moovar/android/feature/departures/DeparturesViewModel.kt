@@ -18,6 +18,7 @@ import com.moovar.android.core.domain.usecase.GetNextDeparturesUseCase
 import com.moovar.android.core.domain.usecase.IsFavoriteUseCase
 import com.moovar.android.core.domain.usecase.ToggleFavoriteUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -29,7 +30,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
 import javax.inject.Inject
 
 @androidx.compose.runtime.Immutable
@@ -66,12 +70,15 @@ class DeparturesViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val lineId: String = checkNotNull(savedStateHandle["lineId"])
+    private val argentinaZone: ZoneId = ZoneId.of("America/Argentina/Buenos_Aires")
 
     private val _uiState = MutableStateFlow(DeparturesUiState())
     val uiState: StateFlow<DeparturesUiState> = _uiState.asStateFlow()
 
     private val _events = MutableSharedFlow<DeparturesUiEvent>(extraBufferCapacity = 1)
     val events: SharedFlow<DeparturesUiEvent> = _events.asSharedFlow()
+
+    private var searchJob: Job? = null
 
     init {
         loadLine()
@@ -204,33 +211,85 @@ class DeparturesViewModel @Inject constructor(
         triggerSearchIfReady()
     }
 
+    private fun defaultScheduledTime(): LocalDateTime =
+        LocalDateTime.now(argentinaZone).withSecond(0).withNano(0)
+
+    fun onDepartureModeSelected(mode: DepartureMode) {
+        if (mode == _uiState.value.departureMode) return
+        _uiState.update { state ->
+            state.copy(
+                departureMode = mode,
+                scheduledTime = if (mode == DepartureMode.SCHEDULED && state.scheduledTime == null) {
+                    defaultScheduledTime()
+                } else {
+                    state.scheduledTime
+                }
+            )
+        }
+        triggerSearchIfReady()
+    }
+
+    fun onScheduledDateSelected(date: LocalDate) {
+        _uiState.update { state ->
+            val currentTime = state.scheduledTime?.toLocalTime() ?: defaultScheduledTime().toLocalTime()
+            state.copy(
+                departureMode = DepartureMode.SCHEDULED,
+                scheduledTime = LocalDateTime.of(date, currentTime)
+            )
+        }
+        triggerSearchIfReady()
+    }
+
+    fun onScheduledTimeSelected(hour: Int, minute: Int) {
+        _uiState.update { state ->
+            val currentDate = state.scheduledTime?.toLocalDate() ?: LocalDate.now(argentinaZone)
+            state.copy(
+                departureMode = DepartureMode.SCHEDULED,
+                scheduledTime = LocalDateTime.of(currentDate, LocalTime.of(hour, minute))
+            )
+        }
+        triggerSearchIfReady()
+    }
+
     private fun triggerSearchIfReady() {
-        val origin = _uiState.value.originStation
-        val destination = _uiState.value.destinationStation
-        
+        searchJob?.cancel()
+        val state = _uiState.value
+        val origin = state.originStation
+        val destination = state.destinationStation
+        val mode = state.departureMode
+        val scheduledTime = state.scheduledTime
+
         if (origin != null) {
             _uiState.update { it.copy(isLoadingDepartures = true, error = null) }
-            viewModelScope.launch(Dispatchers.Default) {
+            searchJob = viewModelScope.launch(Dispatchers.Default) {
                 try {
+                    val queryTime = if (mode == DepartureMode.SCHEDULED) {
+                        scheduledTime ?: defaultScheduledTime()
+                    } else {
+                        LocalDateTime.now(argentinaZone)
+                    }
                     val result = getNextDeparturesUseCase(
                         origin = origin,
                         destination = destination,
-                        departureTime = _uiState.value.scheduledTime ?: LocalDateTime.now()
+                        departureTime = queryTime,
+                        mode = mode
                     )
-                    
-                    _uiState.update { state ->
+
+                    _uiState.update { current ->
                         when (result) {
-                            is Result.Success -> state.copy(departures = result.data, isLoadingDepartures = false)
-                            is Result.Error -> state.copy(error = result.message, isLoadingDepartures = false)
-                            is Result.Loading -> state.copy(isLoadingDepartures = true)
+                            is Result.Success -> current.copy(departures = result.data, isLoadingDepartures = false)
+                            is Result.Error -> current.copy(error = result.message, departures = emptyList(), isLoadingDepartures = false)
+                            is Result.Loading -> current.copy(isLoadingDepartures = true)
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    _uiState.update { it.copy(error = e.message, isLoadingDepartures = false) }
+                    _uiState.update { it.copy(error = e.message, departures = emptyList(), isLoadingDepartures = false) }
                 }
             }
         } else {
-            _uiState.update { it.copy(departures = emptyList()) }
+            _uiState.update { it.copy(departures = emptyList(), isLoadingDepartures = false, error = null) }
         }
     }
 

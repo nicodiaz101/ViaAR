@@ -2,6 +2,7 @@ package com.moovar.android.core.domain.usecase
 
 import com.moovar.android.core.common.Result
 import com.moovar.android.core.domain.model.Departure
+import com.moovar.android.core.domain.model.DepartureMode
 import com.moovar.android.core.domain.model.Station
 import com.moovar.android.core.domain.repository.DepartureRepository
 import com.moovar.android.core.domain.repository.RecentStationRepository
@@ -15,13 +16,14 @@ class GetNextDeparturesUseCase @Inject constructor(
     suspend operator fun invoke(
         origin: Station,
         destination: Station? = null,
-        departureTime: LocalDateTime = LocalDateTime.now()
+        departureTime: LocalDateTime = LocalDateTime.now(),
+        mode: DepartureMode = DepartureMode.NOW
     ): Result<List<Departure>> {
         recentStationRepository.saveRecentStation(origin)
         if (destination != null) {
             recentStationRepository.saveRecentStation(destination)
         }
 
-        return departureRepository.getDepartures(origin.id, destination?.id, departureTime)
+        return departureRepository.getDepartures(origin.id, destination?.id, departureTime, mode)
     }
 }

@@ -8,12 +8,16 @@ import com.moovar.android.core.domain.model.AlertSeverity
 import com.moovar.android.core.domain.model.ServiceAlert
 import com.moovar.android.core.domain.repository.AlertRepository
 import com.moovar.android.core.network.sofse.api.SofseApiService
+import com.moovar.android.core.network.sofse.dto.SofseAlertaDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Clock
+import java.time.LocalDate
+import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -25,6 +29,7 @@ class AlertRepositoryImpl @Inject constructor(
 
     companion object {
         private const val TAG = "AlertRepositoryImpl"
+        private val ARGENTINA_ZONE = ZoneId.of("America/Argentina/Buenos_Aires")
 
         // Map SOFSE gerencia IDs to local line IDs
         private val GERENCIA_TO_LINE = mapOf(
@@ -36,6 +41,8 @@ class AlertRepositoryImpl @Inject constructor(
             41 to "tren_costa"
         )
     }
+
+    var clock: Clock = Clock.system(ARGENTINA_ZONE)
 
     private val repositoryScope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
 
@@ -88,7 +95,7 @@ class AlertRepositoryImpl @Inject constructor(
                 // Add line-level alerts (excluding purely informative CUD notifications)
                 gerencia.alerta.forEach { alertaDto ->
                     val cleanText = alertaDto.contenido.replace('\u00A0', ' ').trim()
-                    if (isCudAlert(cleanText)) {
+                    if (SofseAlertClassifier.isCudAlert(cleanText)) {
                         return@forEach
                     }
                     entities.add(
@@ -98,7 +105,7 @@ class AlertRepositoryImpl @Inject constructor(
                             branchId = null,
                             title = "Línea ${gerencia.nombre}",
                             description = cleanText,
-                            severity = mapSofseSeverity(cleanText, alertaDto.criticidadColorFondo, alertaDto.criticidadOrden),
+                            severity = mapSofseSeverity(alertaDto, cleanText),
                             publishedAt = now,
                             expiresAt = null,
                             cachedAt = now
@@ -110,7 +117,7 @@ class AlertRepositoryImpl @Inject constructor(
                 try {
                     val ramales = sofseApiService.getRamales(idGerencia = gerencia.id)
                     for (ramal in ramales) {
-                        val ramalAlerts = ramal.alerta?.filterNot { isCudAlert(it.contenido) } ?: emptyList()
+                        val ramalAlerts = ramal.alerta?.filterNot { SofseAlertClassifier.isCudAlert(it.contenido) } ?: emptyList()
                         for (alertaDto in ramalAlerts) {
                             val cleanText = alertaDto.contenido.replace('\u00A0', ' ').trim()
                             entities.add(
@@ -120,7 +127,7 @@ class AlertRepositoryImpl @Inject constructor(
                                     branchId = "${lineId}_${ramal.id}",
                                     title = "Línea ${gerencia.nombre} • ${ramal.nombre}",
                                     description = cleanText,
-                                    severity = mapSofseSeverity(cleanText, alertaDto.criticidadColorFondo, alertaDto.criticidadOrden),
+                                    severity = mapSofseSeverity(alertaDto, cleanText),
                                     publishedAt = now,
                                     expiresAt = null,
                                     cachedAt = now
@@ -162,17 +169,25 @@ class AlertRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun isCudAlert(content: String): Boolean {
-        val clean = content.replace('\u00A0', ' ')
-        return clean.contains("CUD", ignoreCase = true) || clean.contains("discapacidad", ignoreCase = true)
-    }
-
     private fun mapSofseSeverity(
-        content: String,
-        colorHex: String?,
-        orden: Int?
+        alerta: SofseAlertaDto,
+        content: String
     ): com.moovar.android.core.database.entity.AlertSeverity {
+        val today = try {
+            LocalDate.now(clock)
+        } catch (_: Exception) {
+            LocalDate.now()
+        }
+        val vigenciaHasta = SofseAlertClassifier.parseVigenciaDate(alerta.vigenciaHasta)
+        if (SofseAlertClassifier.isFutureAlert(content, today, vigenciaHasta, alerta.criticidadOrden) ||
+            SofseAlertClassifier.isHolidayScheduleAlert(content, today, vigenciaHasta)
+        ) {
+            return com.moovar.android.core.database.entity.AlertSeverity.INFO
+        }
+
         val lower = content.lowercase()
+        val orden = alerta.criticidadOrden
+        val colorHex = alerta.criticidadColorFondo
         return when {
             orden == 1 || lower.contains("interrumpid") || lower.contains("sin servicio") ->
                 com.moovar.android.core.database.entity.AlertSeverity.CRITICAL
