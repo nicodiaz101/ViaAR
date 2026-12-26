@@ -47,7 +47,6 @@ class ToggleFavoriteUseCaseTest {
     }
 
     @Test
-    @Test
     fun `toggleFavorite toggles repository state with origin and destination`() = runBlocking {
         // Initially empty
         assertEquals(0, fakeFavoriteRepo.toggledCount)

@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.moovar.android.core.domain.model.JourneyStop
@@ -259,7 +260,8 @@ fun InTransitTimelineNode() {
         Box(
             modifier = Modifier
                 .size(32.dp)
-                .background(primaryContainer.copy(alpha = auraAlpha), CircleShape)
+                .graphicsLayer { alpha = auraAlpha }
+                .background(primaryContainer, CircleShape)
         )
 
         // Train node

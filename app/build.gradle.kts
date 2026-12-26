@@ -16,8 +16,8 @@ android {
         applicationId = "com.moovar.android"
         minSdk = 30
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -27,6 +27,11 @@ android {
 
     signingConfigs {
         val keystorePropertiesFile = rootProject.file("keystore.properties")
+        val envStoreFile = System.getenv("SIGNING_STORE_FILE")
+        val envStorePassword = System.getenv("SIGNING_STORE_PASSWORD")
+        val envKeyAlias = System.getenv("SIGNING_KEY_ALIAS")
+        val envKeyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+
         if (keystorePropertiesFile.exists()) {
             val properties = Properties().apply {
                 load(keystorePropertiesFile.inputStream())
@@ -36,6 +41,18 @@ android {
                 storePassword = properties.getProperty("storePassword")
                 keyAlias = properties.getProperty("keyAlias")
                 keyPassword = properties.getProperty("keyPassword")
+            }
+        } else if (
+            !envStoreFile.isNullOrBlank() &&
+            !envStorePassword.isNullOrBlank() &&
+            !envKeyAlias.isNullOrBlank() &&
+            !envKeyPassword.isNullOrBlank()
+        ) {
+            create("release") {
+                storeFile = rootProject.file(envStoreFile)
+                storePassword = envStorePassword
+                keyAlias = envKeyAlias
+                keyPassword = envKeyPassword
             }
         }
     }

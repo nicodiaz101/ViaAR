@@ -9,11 +9,13 @@ import com.moovar.android.core.domain.model.StationSelectorData
 import com.moovar.android.core.domain.usecase.GetBranchesByLineUseCase
 import com.moovar.android.core.domain.usecase.GetStationsForSelectorUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -61,11 +63,13 @@ class StationSelectorViewModel @Inject constructor(
                 selectedBranchIdFlow
             ) { query, branchId -> query to branchId }
                 .distinctUntilChanged()
-                .collect { (query, branchId) ->
+                .collectLatest { (query, branchId) ->
                     try {
                         val data = getStationsForSelectorUseCase(query, branchId)
                         _uiState.update { it.copy(stationData = data, isLoading = false) }
-                    } catch (e: Exception) {
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
                         _uiState.update { it.copy(isLoading = false) }
                     }
                 }

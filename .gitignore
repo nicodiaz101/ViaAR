@@ -23,3 +23,6 @@ captures
 *.keystore
 keystore.properties
 /keystore/
+
+# Graphify
+graphify-out/

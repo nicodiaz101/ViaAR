@@ -3,6 +3,7 @@ package com.moovar.android.core.domain.repository
 import com.moovar.android.core.common.Result
 import com.moovar.android.core.domain.model.Branch
 import com.moovar.android.core.domain.model.Departure
+import com.moovar.android.core.domain.model.DepartureMode
 import com.moovar.android.core.domain.model.FavoriteRoute
 import com.moovar.android.core.domain.model.JourneyStop
 import com.moovar.android.core.domain.model.Line
@@ -20,7 +21,8 @@ interface DepartureRepository {
     suspend fun getDepartures(
         originId: String,
         destinationId: String? = null,
-        departureTime: LocalDateTime = LocalDateTime.now()
+        departureTime: LocalDateTime = LocalDateTime.now(),
+        mode: DepartureMode = DepartureMode.NOW
     ): Result<List<Departure>>
 }
 

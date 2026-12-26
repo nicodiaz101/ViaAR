@@ -2,7 +2,8 @@ package com.moovar.android.core.network.sofse
 
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
-import java.time.ZoneOffset
+import java.time.Clock
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Base64
@@ -13,8 +14,11 @@ import java.util.Base64
  */
 object SofseCredentialsGenerator {
 
-    fun generateCredentials(): Pair<String, String> {
-        val dateStr = ZonedDateTime.now(ZoneOffset.UTC)
+    private val ARGENTINA_ZONE: ZoneId = ZoneId.of("America/Argentina/Buenos_Aires")
+
+    fun generateCredentials(clock: Clock = Clock.system(ARGENTINA_ZONE)): Pair<String, String> {
+        val dateStr = ZonedDateTime.now(clock)
+            .withZoneSameInstant(ARGENTINA_ZONE)
             .format(DateTimeFormatter.ofPattern("yyyyMMdd")) + "sofse"
         val username = Base64.getEncoder().encodeToString(dateStr.toByteArray(StandardCharsets.UTF_8))
 

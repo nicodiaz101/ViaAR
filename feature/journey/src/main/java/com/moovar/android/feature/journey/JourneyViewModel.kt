@@ -8,7 +8,9 @@ import com.moovar.android.core.common.Result
 import com.moovar.android.core.domain.model.JourneyStop
 import com.moovar.android.core.domain.usecase.GetJourneyDetailsUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +20,7 @@ import javax.inject.Inject
 
 import com.moovar.android.core.domain.model.Coordinates
 
+@Immutable
 data class JourneyHeader(
     val branchName: String,
     val serviceType: String,
@@ -52,12 +55,15 @@ class JourneyViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(JourneyUiState())
     val uiState: StateFlow<JourneyUiState> = _uiState.asStateFlow()
 
+    private var loadJob: Job? = null
+
     init {
         loadJourney()
     }
 
     fun loadJourney() {
-        viewModelScope.launch(Dispatchers.Default) {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch(Dispatchers.Default) {
             _uiState.update { it.copy(isLoading = true, error = null) }
             try {
                 val result = getJourneyDetailsUseCase(serviceId)
@@ -84,6 +90,8 @@ class JourneyViewModel @Inject constructor(
                         is Result.Loading -> state.copy(isLoading = true)
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update { it.copy(error = e.message, isLoading = false) }
             }

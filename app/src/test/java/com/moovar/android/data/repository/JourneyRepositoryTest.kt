@@ -179,7 +179,13 @@ class JourneyRepositoryTest {
         override suspend fun getGerencias() = emptyList<com.moovar.android.core.network.sofse.dto.GerenciaDto>()
         override suspend fun getRamales(idGerencia: Int?) = emptyList<com.moovar.android.core.network.sofse.dto.RamalDto>()
         override suspend fun getEstaciones(nombre: String?, idRamal: Int?) = emptyList<com.moovar.android.core.network.sofse.dto.EstacionDto>()
-        override suspend fun getArribos(stationId: String) = com.moovar.android.core.network.sofse.dto.ArribosResponseDto()
+        override suspend fun getArribos(
+            stationId: String,
+            fecha: String?,
+            hora: String?,
+            hasta: String?,
+            cantidad: Int?
+        ) = com.moovar.android.core.network.sofse.dto.ArribosResponseDto()
         override suspend fun getLineas() = emptyList<com.moovar.android.core.network.sofse.dto.LineStatusDto>()
         override suspend fun getProximos(originId: String, destinationId: String) = emptyList<com.moovar.android.core.network.sofse.dto.DepartureDto>()
         override suspend fun getRecorrido(serviceId: String) = com.moovar.android.core.network.sofse.dto.JourneyDto("", "", emptyList())

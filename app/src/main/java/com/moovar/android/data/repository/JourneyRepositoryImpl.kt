@@ -27,6 +27,11 @@ class JourneyRepositoryImpl @Inject constructor(
     private val journeyDetailsCache: JourneyDetailsCache
 ) : JourneyRepository {
 
+    companion object {
+        private val TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm")
+        private val TERMINUS_PARENTHESES_REGEX = Regex("\\(.*?\\)")
+    }
+
     override suspend fun getJourney(serviceId: String): Result<List<JourneyStop>> = withContext(Dispatchers.IO) {
         when (val result = getJourneyDetails(serviceId)) {
             is Result.Success -> Result.Success(result.data.stops)
@@ -93,9 +98,8 @@ class JourneyRepositoryImpl @Inject constructor(
                         else -> maxOf(0, safeOriginIdx - 3)
                     }.coerceIn(0, stations.lastIndex)
 
-                    val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
                     val baseOriginTime = try {
-                        LocalTime.parse(departureTimeStr, timeFormatter)
+                        LocalTime.parse(departureTimeStr, TIME_FORMATTER)
                     } catch (_: Exception) {
                         LocalTime.now().plusMinutes(minutesAway.toLong())
                     }
@@ -108,7 +112,7 @@ class JourneyRepositoryImpl @Inject constructor(
                         }
                         val diffFromOrigin = index - safeOriginIdx
                         val minutesDelta = diffFromOrigin * 4
-                        val stopTime = baseOriginTime.plusMinutes(minutesDelta.toLong()).format(timeFormatter)
+                        val stopTime = baseOriginTime.plusMinutes(minutesDelta.toLong()).format(TIME_FORMATTER)
                         val lat = stn.latitude
                         val lon = stn.longitude
                         val stopCoords = if (lat != null && lon != null) {
@@ -192,7 +196,7 @@ class JourneyRepositoryImpl @Inject constructor(
 
     private fun normalizeTerminus(name: String): String {
         return name.lowercase()
-            .replace(Regex("\\(.*?\\)"), "")
+            .replace(TERMINUS_PARENTHESES_REGEX, "")
             .replace("á", "a")
             .replace("é", "e")
             .replace("í", "i")

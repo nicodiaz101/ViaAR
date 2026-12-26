@@ -36,7 +36,11 @@ interface SofseApiService {
 
     @GET("arribos/estacion/{id}")
     suspend fun getArribos(
-        @Path("id") stationId: String
+        @Path("id") stationId: String,
+        @Query("fecha") fecha: String? = null,
+        @Query("hora") hora: String? = null,
+        @Query("hasta") hasta: String? = null,
+        @Query("cantidad") cantidad: Int? = null
     ): ArribosResponseDto
 
     // ==========================================

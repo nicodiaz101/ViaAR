@@ -66,6 +66,7 @@ data class ServicioDetalleDto(
     @SerialName("gerencia") val gerencia: GerenciaInfo? = null,
     @SerialName("cancelacion") val cancelacion: CancelacionDto? = null,
     @SerialName("equipo") val equipo: EquipoDto? = null,
+    @SerialName("tipo") val tipo: EstadoMinDto? = null,
     @SerialName("desde") val desde: PuntoEstacionDto? = null,
     @SerialName("hasta") val hasta: PuntoEstacionDto? = null,
     @SerialName("estaciones") val estaciones: List<EstacionParadaDto> = emptyList()
@@ -95,7 +96,9 @@ data class GerenciaInfo(
 @Serializable
 data class PuntoEstacionDto(
     @SerialName("estacion") val estacion: EstacionMinDto? = null,
-    @SerialName("estado") val estado: EstadoMinDto? = null
+    @SerialName("estado") val estado: EstadoMinDto? = null,
+    @SerialName("nombre") val nombre: String? = null,
+    @SerialName("idElemento") val idElemento: Int? = null
 )
 
 @Serializable
@@ -148,7 +151,8 @@ data class SofseAlertaDto(
     @SerialName("vigencia_desde") val vigenciaDesde: String? = null,
     @SerialName("criticidad_orden") val criticidadOrden: Int? = null,
     @SerialName("criticidad_color_fondo") val criticidadColorFondo: String? = null,
-    @SerialName("criticidad_color_texto") val criticidadColorTexto: String? = null
+    @SerialName("criticidad_color_texto") val criticidadColorTexto: String? = null,
+    @SerialName("vigencia_hasta") val vigenciaHasta: String? = null
 )
 
 @Serializable

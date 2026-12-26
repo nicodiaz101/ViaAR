@@ -9,6 +9,8 @@ import com.moovar.android.core.database.entity.LineEntity
 import com.moovar.android.core.database.entity.NetworkType
 import com.moovar.android.core.database.entity.StationEntity
 import com.moovar.android.core.domain.model.Departure
+import com.moovar.android.core.domain.model.DepartureMode
+import com.moovar.android.core.domain.model.StopState
 import com.moovar.android.core.network.sofse.api.SofseApiService
 import com.moovar.android.core.network.sofse.dto.AndenDto
 import com.moovar.android.core.network.sofse.dto.ArriboDetalleDto
@@ -25,6 +27,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -186,6 +189,166 @@ class DepartureRepositoryTest {
         assertNotEquals(stopSanFernandoR.coordinates!!.latitude, stopCanal.coordinates!!.latitude, 0.001)
     }
 
+    @Test
+    fun getDepartures_scheduledMode_queriesFechaHoraHastaAndMapsScheduledFields() = runTest {
+        fakeSofseApiService.arribosByStation["34"] = ArribosResponseDto(
+            results = listOf(
+                ArriboResultDto(
+                    arribo = ArriboDetalleDto(
+                        nombre = "Belgrano C",
+                        segundos = 1200,
+                        salida = HorarioDetalleDto(programada = "2026-12-26T12:07:00.000Z"),
+                        anden = AndenDto(1, "1")
+                    ),
+                    servicio = ServicioDetalleDto(
+                        id = null,
+                        numero = 3015,
+                        ramal = RamalInfo(5, "Retiro-Tigre"),
+                        tipo = com.moovar.android.core.network.sofse.dto.EstadoMinDto(1, "Normal"),
+                        hasta = PuntoEstacionDto(nombre = "Tigre", idElemento = 389),
+                        estaciones = listOf(
+                            EstacionParadaDto(nombre = "Retiro (LGM)", idElemento = 332, salida = HorarioDetalleDto(programada = "2026-12-26T11:55:00.000Z")),
+                            EstacionParadaDto(nombre = "Belgrano C", idElemento = 34, llegada = HorarioDetalleDto(programada = "2026-12-26T12:06:30.000Z"), salida = HorarioDetalleDto(programada = "2026-12-26T12:07:00.000Z")),
+                            EstacionParadaDto(nombre = "Tigre", idElemento = 389, llegada = HorarioDetalleDto(programada = "2026-12-26T12:47:00.000Z"))
+                        )
+                    )
+                )
+            )
+        )
+
+        val result = repository.getDepartures(
+            originId = "stn_belgrano_c",
+            destinationId = "stn_tigre",
+            departureTime = LocalDateTime.of(2026, 12, 26, 9, 0),
+            mode = DepartureMode.SCHEDULED
+        )
+
+        assertTrue(result is Result.Success)
+        assertEquals("34", fakeSofseApiService.lastStationId)
+        assertEquals("2026-12-26", fakeSofseApiService.lastFecha)
+        assertEquals("09:00", fakeSofseApiService.lastHora)
+        assertEquals("389", fakeSofseApiService.lastHasta)
+        assertNull(fakeSofseApiService.lastCantidad)
+
+        val departures = (result as Result.Success<List<Departure>>).data
+        assertEquals(1, departures.size)
+        val dep = departures.first()
+        assertTrue(dep.isScheduled)
+        assertEquals("Tigre", dep.destination)
+        assertEquals("09:07", dep.scheduledTime)
+        assertEquals("09:47", dep.arrivalTimeAtDestination)
+        assertEquals(40, dep.travelDurationMinutes)
+        assertNull(dep.vehicleCoordinates)
+
+        val cached = journeyDetailsCache.get(dep.serviceId)
+        assertNotNull(cached)
+        assertNull(cached!!.trainCoordinates)
+        assertTrue(cached.stops.all { it.stopState == StopState.FUTURE })
+    }
+
+    @Test
+    fun getDepartures_scheduledMode_sameOriginAndDestination_returnsError() = runTest {
+        val result = repository.getDepartures(
+            originId = "stn_belgrano_c",
+            destinationId = "stn_belgrano_c",
+            departureTime = LocalDateTime.of(2026, 12, 26, 9, 0),
+            mode = DepartureMode.SCHEDULED
+        )
+
+        assertTrue(result is Result.Error)
+        assertEquals("La estación de origen y destino no pueden ser la misma", (result as Result.Error).message)
+    }
+
+    @Test
+    fun getDepartures_scheduledMode_emptyResults_returnsDescriptiveError() = runTest {
+        fakeSofseApiService.arribosByStation["34"] = ArribosResponseDto(results = emptyList())
+
+        val result = repository.getDepartures(
+            originId = "stn_belgrano_c",
+            destinationId = "stn_tigre",
+            departureTime = LocalDateTime.of(2027, 1, 15, 9, 0),
+            mode = DepartureMode.SCHEDULED
+        )
+
+        assertTrue(result is Result.Error)
+        val message = (result as Result.Error).message
+        assertTrue(message.contains("15/01"))
+        assertTrue(message.contains("09:00"))
+        assertTrue(message.contains("Tigre"))
+    }
+
+    @Test
+    fun getDepartures_scheduledMode_filtersToTwoHourWindowInclusive() = runTest {
+        // Requested: 2026-12-26 09:00 ART (12:00Z) -> Window: 09:00 (12:00Z) to 11:00 (14:00Z)
+        fun makeResult(numero: Int, salidaIso: String) = ArriboResultDto(
+            arribo = ArriboDetalleDto(
+                nombre = "Belgrano C",
+                salida = HorarioDetalleDto(programada = salidaIso),
+                anden = AndenDto(1, "1")
+            ),
+            servicio = ServicioDetalleDto(
+                numero = numero,
+                ramal = RamalInfo(5, "Retiro-Tigre"),
+                hasta = PuntoEstacionDto(nombre = "Tigre", idElemento = 389)
+            )
+        )
+
+        fakeSofseApiService.arribosByStation["34"] = ArribosResponseDto(
+            results = listOf(
+                makeResult(1, "2026-12-26T11:59:00.000Z"), // 08:59 - before window (exclude)
+                makeResult(2, "2026-12-26T12:00:00.000Z"), // 09:00 - start boundary (include)
+                makeResult(3, "2026-12-26T13:30:00.000Z"), // 10:30 - inside window (include)
+                makeResult(4, "2026-12-26T14:00:00.000Z"), // 11:00 - end boundary (include)
+                makeResult(5, "2026-12-26T14:01:00.000Z"), // 11:01 - after window (exclude)
+                makeResult(6, "2026-12-26T16:00:00.000Z")  // 13:00 - way after (exclude)
+            )
+        )
+
+        val result = repository.getDepartures(
+            originId = "stn_belgrano_c",
+            destinationId = "stn_tigre",
+            departureTime = LocalDateTime.of(2026, 12, 26, 9, 0),
+            mode = DepartureMode.SCHEDULED
+        )
+
+        assertTrue(result is Result.Success)
+        val times = (result as Result.Success<List<Departure>>).data.map { it.scheduledTime }
+        assertEquals(listOf("09:00", "10:30", "11:00"), times)
+    }
+
+    @Test
+    fun getDepartures_scheduledMode_onlyServicesOutsideWindow_returnsWindowError() = runTest {
+        fakeSofseApiService.arribosByStation["34"] = ArribosResponseDto(
+            results = listOf(
+                ArriboResultDto(
+                    arribo = ArriboDetalleDto(
+                        nombre = "Belgrano C",
+                        salida = HorarioDetalleDto(programada = "2026-12-26T15:30:00.000Z") // 12:30 ART
+                    ),
+                    servicio = ServicioDetalleDto(
+                        numero = 99,
+                        ramal = RamalInfo(5, "Retiro-Tigre"),
+                        hasta = PuntoEstacionDto(nombre = "Tigre", idElemento = 389)
+                    )
+                )
+            )
+        )
+
+        val result = repository.getDepartures(
+            originId = "stn_belgrano_c",
+            destinationId = "stn_tigre",
+            departureTime = LocalDateTime.of(2026, 12, 26, 9, 0),
+            mode = DepartureMode.SCHEDULED
+        )
+
+        assertTrue(result is Result.Error)
+        val message = (result as Result.Error).message
+        assertTrue(message.contains("09:00"))
+        assertTrue(message.contains("11:00"))
+        assertTrue(message.contains("26/12"))
+        assertTrue(message.contains("Tigre"))
+    }
+
     // ==========================================
     // Fakes
     // ==========================================
@@ -228,12 +391,29 @@ class DepartureRepositoryTest {
 
     private class FakeSofseApiService : SofseApiService {
         val arribosByStation = mutableMapOf<String, ArribosResponseDto>()
+        var lastStationId: String? = null
+        var lastFecha: String? = null
+        var lastHora: String? = null
+        var lastHasta: String? = null
+        var lastCantidad: Int? = null
 
         override suspend fun getGerencias() = emptyList<com.moovar.android.core.network.sofse.dto.GerenciaDto>()
         override suspend fun getRamales(idGerencia: Int?) = emptyList<com.moovar.android.core.network.sofse.dto.RamalDto>()
         override suspend fun getEstaciones(nombre: String?, idRamal: Int?) = emptyList<com.moovar.android.core.network.sofse.dto.EstacionDto>()
-        override suspend fun getArribos(stationId: String): ArribosResponseDto =
-            arribosByStation[stationId] ?: ArribosResponseDto()
+        override suspend fun getArribos(
+            stationId: String,
+            fecha: String?,
+            hora: String?,
+            hasta: String?,
+            cantidad: Int?
+        ): ArribosResponseDto {
+            lastStationId = stationId
+            lastFecha = fecha
+            lastHora = hora
+            lastHasta = hasta
+            lastCantidad = cantidad
+            return arribosByStation[stationId] ?: ArribosResponseDto()
+        }
         override suspend fun getLineas() = emptyList<com.moovar.android.core.network.sofse.dto.LineStatusDto>()
         override suspend fun getProximos(originId: String, destinationId: String) = emptyList<com.moovar.android.core.network.sofse.dto.DepartureDto>()
         override suspend fun getRecorrido(serviceId: String) = com.moovar.android.core.network.sofse.dto.JourneyDto("", "", emptyList())

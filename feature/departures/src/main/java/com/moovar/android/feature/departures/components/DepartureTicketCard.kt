@@ -40,6 +40,7 @@ fun DepartureTicketCard(
     modifier: Modifier = Modifier
 ) {
     val showMapButton = remember(departure) {
+        !departure.isScheduled &&
         !departure.isTerminus &&
         !departure.isCancelled &&
         departure.vehicleCoordinates != null
@@ -47,11 +48,13 @@ fun DepartureTicketCard(
 
     val leftBgColor = when {
         departure.isCancelled -> MaterialTheme.colorScheme.errorContainer
+        departure.isScheduled -> MaterialTheme.colorScheme.secondaryContainer
         departure.isTerminus -> MaterialTheme.colorScheme.tertiaryContainer
         else -> MaterialTheme.colorScheme.primaryContainer
     }
     val leftTextColor = when {
         departure.isCancelled -> MaterialTheme.colorScheme.onErrorContainer
+        departure.isScheduled -> MaterialTheme.colorScheme.onSecondaryContainer
         departure.isTerminus -> MaterialTheme.colorScheme.onTertiaryContainer
         else -> MaterialTheme.colorScheme.onPrimaryContainer
     }
@@ -84,6 +87,34 @@ fun DepartureTicketCard(
                                 fontWeight = FontWeight.Black,
                                 color = leftTextColor
                             )
+                        }
+                        departure.isScheduled -> {
+                            Text(
+                                text = "SALE",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = leftTextColor
+                            )
+                            Text(
+                                text = departure.scheduledTime,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = leftTextColor
+                            )
+                            if (departure.arrivalTimeAtDestination != null) {
+                                Text(
+                                    text = "→ ${departure.arrivalTimeAtDestination}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = leftTextColor
+                                )
+                            } else {
+                                Text(
+                                    text = "PROGRAMADO",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = leftTextColor
+                                )
+                            }
                         }
                         departure.isTerminus -> {
                             Text(
@@ -146,6 +177,15 @@ fun DepartureTicketCard(
                 Column {
                     LabeledDetail(label = "Ramal:", value = departure.branchName)
                     LabeledDetail(label = "Destino:", value = departure.destination)
+                    val arrivalTime = departure.arrivalTimeAtDestination
+                    if (arrivalTime != null) {
+                        val arrivalText = if (departure.travelDurationMinutes != null) {
+                            "$arrivalTime (${departure.travelDurationMinutes} min)"
+                        } else {
+                            arrivalTime
+                        }
+                        LabeledDetail(label = "Llegada:", value = arrivalText)
+                    }
                     val platform = departure.platform
                     if (platform != null && platform != "-") {
                         LabeledDetail(label = "Andén:", value = platform)

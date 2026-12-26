@@ -15,6 +15,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
+import java.util.concurrent.TimeUnit
 import javax.inject.Named
 import javax.inject.Singleton
 
@@ -42,6 +43,10 @@ object NetworkModule {
         staticHeadersInterceptor: StaticHeadersInterceptor
     ): OkHttpClient {
         val builder = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
             .addInterceptor(staticHeadersInterceptor)
 
         // No logging interceptor here, or add it only in debug if needed
@@ -80,6 +85,10 @@ object NetworkModule {
         tokenManagerInterceptor: TokenManagerInterceptor
     ): OkHttpClient {
         val builder = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
             .addInterceptor(staticHeadersInterceptor)
             .addInterceptor(tokenManagerInterceptor)
 

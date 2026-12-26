@@ -12,7 +12,7 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "MoovAR"
+rootProject.name = "ViaAR"
 include(":app")
 include(":core:database", ":core:network", ":core:domain", ":core:common")
 include(":feature:home", ":feature:departures", ":feature:journey", ":feature:alerts", ":feature:map", ":feature:favorites")

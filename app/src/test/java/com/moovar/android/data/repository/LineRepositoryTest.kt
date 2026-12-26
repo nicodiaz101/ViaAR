@@ -229,6 +229,183 @@ class LineRepositoryTest {
         assertEquals(LineStatus.AVISO, sarmiento.status)
         assertEquals("Cronograma especial por feriado", sarmiento.statusMessage)
     }
+
+    @Test
+    fun refreshLines_mitreYearWrapFutureInterruption_classifiedAsAviso() = runTest {
+        // 2026-12-25 22:30 America/Argentina/Buenos_Aires
+        repository.clock = Clock.fixed(
+            Instant.parse("2026-12-26T01:30:00Z"),
+            ZoneId.of("America/Argentina/Buenos_Aires")
+        )
+        fakeSofseApiService.gerencias = listOf(
+            GerenciaDto(
+                5, 1, "Mitre", GerenciaEstadoDto(13, "Alertas por ramal", "#435a6c"),
+                listOf(
+                    SofseAlertaDto(
+                        id = 101362,
+                        lineaId = 5,
+                        ramalId = null,
+                        estacionId = null,
+                        sentido = null,
+                        contenido = "De lunes 4/1 al martes 9/2 inclusive el servicio Retiro - Tigre estará interrumpido por obras en zona de vías. Consulta alternativas de viaje en trenesargentinos.gob.ar. Los trenes Retiro - J.L Suárez / Bmé. Mitre circularán con recorrido completo.",
+                        habilitado = 1,
+                        vigenciaDesde = "2026-12-22 12:44:00",
+                        vigenciaHasta = "2027-02-09 23:59:00",
+                        criticidadOrden = 1,
+                        criticidadColorFondo = "#c9302c",
+                        criticidadColorTexto = "#ffffff"
+                    )
+                )
+            )
+        )
+        fakeSofseApiService.ramalesByGerencia[5] = listOf(
+            RamalDto(9, 5, "Retiro-J.L. Suárez", 15, 1, 1, null, null, emptyList()),
+            RamalDto(7, 5, "Retiro-Mitre", 11, 1, 1, null, null, emptyList()),
+            RamalDto(
+                5, 5, "Retiro-Tigre", 17, 1, 1, null, null,
+                listOf(
+                    SofseAlertaDto(
+                        id = 101357,
+                        lineaId = 5,
+                        ramalId = 5,
+                        estacionId = null,
+                        sentido = null,
+                        contenido = "Del 4/1 al 9/2 inclusive, el servicio Retiro - Tigre estará interrumpido por obras de renovación de vías entre Maldonado y Tigre. Consulta las alternativas de viaje en trenesargentinos.gob.ar.",
+                        habilitado = 1,
+                        vigenciaDesde = "2026-12-22 12:15:00",
+                        vigenciaHasta = "2027-02-09 23:59:00",
+                        criticidadOrden = 1,
+                        criticidadColorFondo = "#c9302c",
+                        criticidadColorTexto = "#ffffff"
+                    )
+                )
+            )
+        )
+
+        repository.refreshLines()
+
+        val mitre = fakeLineDao.lines.first { it.id == "mitre" }
+        assertEquals(LineStatus.AVISO, mitre.status)
+        assertEquals("Obras programadas en ramal", mitre.statusMessage)
+    }
+
+    @Test
+    fun refreshLines_mitreFutureInterruptionOnceActive_classifiedAsDemoradoNotSinServicio() = runTest {
+        // 2027-01-05 10:00 America/Argentina/Buenos_Aires
+        repository.clock = Clock.fixed(
+            Instant.parse("2027-01-05T13:00:00Z"),
+            ZoneId.of("America/Argentina/Buenos_Aires")
+        )
+        fakeSofseApiService.gerencias = listOf(
+            GerenciaDto(
+                5, 1, "Mitre", GerenciaEstadoDto(13, "Alertas por ramal", "#435a6c"),
+                listOf(
+                    SofseAlertaDto(
+                        id = 101362,
+                        lineaId = 5,
+                        ramalId = null,
+                        estacionId = null,
+                        sentido = null,
+                        contenido = "De lunes 4/1 al martes 9/2 inclusive el servicio Retiro - Tigre estará interrumpido por obras en zona de vías. Consulta alternativas de viaje en trenesargentinos.gob.ar. Los trenes Retiro - J.L Suárez / Bmé. Mitre circularán con recorrido completo.",
+                        habilitado = 1,
+                        vigenciaDesde = "2026-12-22 12:44:00",
+                        vigenciaHasta = "2027-02-09 23:59:00",
+                        criticidadOrden = 4,
+                        criticidadColorFondo = "#dff0d8",
+                        criticidadColorTexto = "#3c763d"
+                    )
+                )
+            )
+        )
+        fakeSofseApiService.ramalesByGerencia[5] = listOf(
+            RamalDto(9, 5, "Retiro-J.L. Suárez", 15, 1, 1, null, null, emptyList()),
+            RamalDto(7, 5, "Retiro-Mitre", 11, 1, 1, null, null, emptyList()),
+            RamalDto(
+                5, 5, "Retiro-Tigre", 17, 1, 1, null, null,
+                listOf(
+                    SofseAlertaDto(
+                        id = 101357,
+                        lineaId = 5,
+                        ramalId = 5,
+                        estacionId = null,
+                        sentido = null,
+                        contenido = "Del 4/1 al 9/2 inclusive, el servicio Retiro - Tigre estará interrumpido por obras de renovación de vías entre Maldonado y Tigre.",
+                        habilitado = 1,
+                        vigenciaDesde = "2026-12-22 12:15:00",
+                        vigenciaHasta = "2027-02-09 23:59:00",
+                        criticidadOrden = 4,
+                        criticidadColorFondo = "#dff0d8",
+                        criticidadColorTexto = "#3c763d"
+                    )
+                )
+            )
+        )
+
+        repository.refreshLines()
+
+        val mitre = fakeLineDao.lines.first { it.id == "mitre" }
+        assertEquals(LineStatus.DEMORADO, mitre.status)
+        assertEquals("Ramal interrumpido", mitre.statusMessage)
+    }
+
+    @Test
+    fun refreshLines_futureAlertWithSpanishMonthName_classifiedAsAviso() = runTest {
+        repository.clock = Clock.fixed(
+            Instant.parse("2026-12-26T01:30:00Z"),
+            ZoneId.of("America/Argentina/Buenos_Aires")
+        )
+        fakeSofseApiService.gerencias = listOf(
+            GerenciaDto(5, 1, "Mitre", GerenciaEstadoDto(13, "Alertas por ramal", "#435a6c"), emptyList())
+        )
+        fakeSofseApiService.ramalesByGerencia[5] = listOf(
+            RamalDto(9, 5, "Retiro-J.L. Suárez", 15, 1, 1, null, null, emptyList()),
+            RamalDto(
+                5, 5, "Retiro-Tigre", 17, 1, 1, null, null,
+                listOf(
+                    SofseAlertaDto(
+                        id = 200,
+                        lineaId = 5,
+                        ramalId = 5,
+                        estacionId = null,
+                        sentido = null,
+                        contenido = "A partir del 4 de enero el servicio estará interrumpido por obras.",
+                        habilitado = 1,
+                        vigenciaDesde = null,
+                        criticidadOrden = 4,
+                        criticidadColorFondo = "#dff0d8",
+                        criticidadColorTexto = "#3c763d"
+                    )
+                )
+            )
+        )
+
+        repository.refreshLines()
+
+        val mitre = fakeLineDao.lines.first { it.id == "mitre" }
+        assertEquals(LineStatus.AVISO, mitre.status)
+        assertEquals("Obras programadas en ramal", mitre.statusMessage)
+    }
+
+    @Test
+    fun refreshLines_calledTwiceWithinTtl_throttlesDuplicateNetworkCalls() = runTest {
+        val baseTime = Instant.parse("2026-12-26T12:00:00Z")
+        repository.clock = Clock.fixed(baseTime, ZoneId.of("America/Argentina/Buenos_Aires"))
+        fakeSofseApiService.gerencias = listOf(
+            GerenciaDto(5, 1, "Mitre", GerenciaEstadoDto(1, "Normal", "#008A27"), emptyList())
+        )
+        fakeSofseApiService.ramalesByGerencia[5] = listOf(
+            RamalDto(9, 5, "Retiro-J.L. Suárez", 15, 1, 1, null, null, emptyList())
+        )
+
+        repository.refreshLines()
+        repository.refreshLines()
+        assertEquals(1, fakeSofseApiService.gerenciasCallCount)
+
+        // Advance clock past default 60s TTL
+        repository.clock = Clock.fixed(baseTime.plusSeconds(61), ZoneId.of("America/Argentina/Buenos_Aires"))
+        repository.refreshLines()
+        assertEquals(2, fakeSofseApiService.gerenciasCallCount)
+    }
 }
 
 private class FakeLineTestDao : LineDao {
@@ -259,13 +436,23 @@ private class FakeDatabaseSeeder : DatabaseSeeder(null, null) {
 
 private class FakeSofseApiTestService : SofseApiService {
     var gerencias: List<GerenciaDto> = emptyList()
+    var gerenciasCallCount: Int = 0
     val ramalesByGerencia = mutableMapOf<Int, List<RamalDto>>()
 
-    override suspend fun getGerencias(): List<GerenciaDto> = gerencias
+    override suspend fun getGerencias(): List<GerenciaDto> {
+        gerenciasCallCount++
+        return gerencias
+    }
     override suspend fun getRamales(idGerencia: Int?): List<RamalDto> =
         if (idGerencia != null) ramalesByGerencia[idGerencia] ?: emptyList() else ramalesByGerencia.values.flatten()
     override suspend fun getEstaciones(nombre: String?, idRamal: Int?): List<EstacionDto> = emptyList()
-    override suspend fun getArribos(stationId: String): ArribosResponseDto = ArribosResponseDto()
+    override suspend fun getArribos(
+        stationId: String,
+        fecha: String?,
+        hora: String?,
+        hasta: String?,
+        cantidad: Int?
+    ): ArribosResponseDto = ArribosResponseDto()
     override suspend fun getLineas(): List<LineStatusDto> = emptyList()
     override suspend fun getProximos(originId: String, destinationId: String): List<DepartureDto> = emptyList()
     override suspend fun getRecorrido(serviceId: String): JourneyDto = JourneyDto("", "", emptyList())
