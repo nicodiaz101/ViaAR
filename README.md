@@ -1,4 +1,4 @@
-# MoovAR 🚆
+# ViaAR 🚆
 
 Aplicación Android nativa y moderna para consultar el estado del servicio, horarios en vivo y seguimiento GPS de la red ferroviaria metropolitana (Trenes Argentinos / SOFSE).
 
@@ -31,7 +31,7 @@ Diseñada bajo los lineamientos de **Material 3 Expressive**, con soporte comple
 
 ## 📦 Instalación
 
-Podés descargar la última APK lista para instalar desde la sección de **[Releases](https://github.com/nicodiaz101/MoovAR/releases)**.
+Podés descargar la última APK lista para instalar desde la sección de **[Releases](https://github.com/nicodiaz101/ViaAR/releases)**.
 
 ---
 

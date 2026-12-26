@@ -54,7 +54,7 @@ jobs:
       - name: Prepare APK artifact
         run: |
           mkdir -p dist
-          APK_NAME="MoovAR-${{ steps.meta.outputs.version }}-debug-${{ steps.meta.outputs.short_sha }}.apk"
+          APK_NAME="ViaAR-${{ steps.meta.outputs.version }}-debug-${{ steps.meta.outputs.short_sha }}.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "dist/${APK_NAME}"
           {
             echo "### Debug APK listo para descargar"
@@ -67,7 +67,7 @@ jobs:
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MoovAR-${{ steps.meta.outputs.version }}-debug-${{ steps.meta.outputs.short_sha }}
-          path: dist/MoovAR-*-debug-*.apk
+          name: ViaAR-${{ steps.meta.outputs.version }}-debug-${{ steps.meta.outputs.short_sha }}
+          path: dist/ViaAR-*-debug-*.apk
           retention-days: 30
           if-no-files-found: error

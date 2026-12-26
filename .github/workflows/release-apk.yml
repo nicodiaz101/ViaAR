@@ -116,7 +116,7 @@ jobs:
         run: |
           ./gradlew :app:assembleRelease -Dorg.gradle.java.home="${JAVA_HOME}" --console=plain
           mkdir -p dist
-          APK_NAME="MoovAR-${{ steps.meta.outputs.tag_name }}-release.apk"
+          APK_NAME="ViaAR-${{ steps.meta.outputs.tag_name }}-release.apk"
           cp app/build/outputs/apk/release/app-release.apk "dist/${APK_NAME}"
           (cd dist && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
 
@@ -128,10 +128,10 @@ jobs:
         if: steps.meta.outputs.should_publish == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: MoovAR-${{ steps.meta.outputs.tag_name }}-release
+          name: ViaAR-${{ steps.meta.outputs.tag_name }}-release
           path: |
-            dist/MoovAR-*-release.apk
-            dist/MoovAR-*-release.apk.sha256
+            dist/ViaAR-*-release.apk
+            dist/ViaAR-*-release.apk.sha256
           retention-days: 90
           if-no-files-found: error
 
@@ -143,7 +143,7 @@ jobs:
           RELEASE_EXISTS: ${{ steps.meta.outputs.release_exists }}
           RELEASE_IS_DRAFT: ${{ steps.meta.outputs.release_is_draft }}
         run: |
-          APK_PATH="dist/MoovAR-${TAG_NAME}-release.apk"
+          APK_PATH="dist/ViaAR-${TAG_NAME}-release.apk"
           SHA_PATH="${APK_PATH}.sha256"
 
           if [ "${RELEASE_EXISTS}" = "true" ]; then
@@ -155,7 +155,7 @@ jobs:
             gh release create "${TAG_NAME}" "${APK_PATH}" "${SHA_PATH}" \
               --draft \
               --target "${GITHUB_SHA}" \
-              --title "MoovAR ${TAG_NAME}" \
+              --title "ViaAR ${TAG_NAME}" \
               --generate-notes
           fi
 
