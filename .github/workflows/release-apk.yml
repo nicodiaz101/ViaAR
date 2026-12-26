@@ -58,16 +58,18 @@ jobs:
             TAG_NAME="${VERSION_NAME}"
           fi
 
-          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+          if IS_DRAFT=$(gh release view "${TAG_NAME}" --json isDraft --jq '.isDraft' 2>/dev/null); then
             RELEASE_EXISTS="true"
+            RELEASE_IS_DRAFT="${IS_DRAFT}"
           else
             RELEASE_EXISTS="false"
+            RELEASE_IS_DRAFT="false"
           fi
 
-          if [ "${RELEASE_EXISTS}" = "true" ] && [ "${GITHUB_REF_TYPE}" = "branch" ]; then
+          if [ "${RELEASE_EXISTS}" = "true" ] && [ "${RELEASE_IS_DRAFT}" = "false" ] && [ "${GITHUB_REF_TYPE}" = "branch" ]; then
             SHOULD_PUBLISH="false"
             echo "### Release omitida" >> "$GITHUB_STEP_SUMMARY"
-            echo "La release \`${TAG_NAME}\` ya existe y el evento fue un push/merge a rama (\`${GITHUB_REF_NAME}\`). Incrementa \`versionName\` en \`app/build.gradle.kts\` o crea un tag nuevo para publicar una nueva release." >> "$GITHUB_STEP_SUMMARY"
+            echo "La release publicada \`${TAG_NAME}\` ya existe y el evento fue un push/merge a rama (\`${GITHUB_REF_NAME}\`). Incrementa \`versionName\` en \`app/build.gradle.kts\` o crea un tag nuevo para generar un nuevo draft de release." >> "$GITHUB_STEP_SUMMARY"
           else
             SHOULD_PUBLISH="true"
           fi
@@ -75,10 +77,11 @@ jobs:
           echo "version=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
           echo "release_exists=${RELEASE_EXISTS}" >> "$GITHUB_OUTPUT"
+          echo "release_is_draft=${RELEASE_IS_DRAFT}" >> "$GITHUB_OUTPUT"
           echo "should_publish=${SHOULD_PUBLISH}" >> "$GITHUB_OUTPUT"
 
       - name: Run unit tests
-        run: ./gradlew :core:domain:test testDebugUnitTest --console=plain
+        run: ./gradlew :core:domain:test testDebugUnitTest -Dorg.gradle.java.home="${JAVA_HOME}" --console=plain
 
       - name: Decode signing keystore
         if: steps.meta.outputs.should_publish == 'true'
@@ -111,7 +114,7 @@ jobs:
           SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          ./gradlew :app:assembleRelease --console=plain
+          ./gradlew :app:assembleRelease -Dorg.gradle.java.home="${JAVA_HOME}" --console=plain
           mkdir -p dist
           APK_NAME="MoovAR-${{ steps.meta.outputs.tag_name }}-release.apk"
           cp app/build/outputs/apk/release/app-release.apk "dist/${APK_NAME}"
@@ -132,21 +135,34 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
-      - name: Publish GitHub Release
+      - name: Create or update Draft GitHub Release
         if: steps.meta.outputs.should_publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ steps.meta.outputs.tag_name }}
           RELEASE_EXISTS: ${{ steps.meta.outputs.release_exists }}
+          RELEASE_IS_DRAFT: ${{ steps.meta.outputs.release_is_draft }}
         run: |
           APK_PATH="dist/MoovAR-${TAG_NAME}-release.apk"
           SHA_PATH="${APK_PATH}.sha256"
 
           if [ "${RELEASE_EXISTS}" = "true" ]; then
             gh release upload "${TAG_NAME}" "${APK_PATH}" "${SHA_PATH}" --clobber
+            if [ "${RELEASE_IS_DRAFT}" = "true" ]; then
+              gh release edit "${TAG_NAME}" --target "${GITHUB_SHA}"
+            fi
           else
             gh release create "${TAG_NAME}" "${APK_PATH}" "${SHA_PATH}" \
+              --draft \
               --target "${GITHUB_SHA}" \
               --title "MoovAR ${TAG_NAME}" \
               --generate-notes
           fi
+
+          {
+            echo "### Draft de Release listo para revisión"
+            echo "- **Tag:** \`${TAG_NAME}\`"
+            echo "- **Commit:** \`${GITHUB_SHA::7}\`"
+            echo "- **Estado:** Draft (no publicado automáticamente)"
+            echo "- Revísala y publícala manualmente en la pestaña **Releases** de GitHub."
+          } >> "$GITHUB_STEP_SUMMARY"

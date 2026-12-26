@@ -46,15 +46,23 @@ jobs:
           echo "branch=${BRANCH_SAFE}" >> "$GITHUB_OUTPUT"
 
       - name: Run unit tests
-        run: ./gradlew :core:domain:test testDebugUnitTest --console=plain
+        run: ./gradlew :core:domain:test testDebugUnitTest -Dorg.gradle.java.home="${JAVA_HOME}" --console=plain
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --console=plain
+        run: ./gradlew :app:assembleDebug -Dorg.gradle.java.home="${JAVA_HOME}" --console=plain
 
       - name: Prepare APK artifact
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/MoovAR-${{ steps.meta.outputs.version }}-debug-${{ steps.meta.outputs.short_sha }}.apk"
+          APK_NAME="MoovAR-${{ steps.meta.outputs.version }}-debug-${{ steps.meta.outputs.short_sha }}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/${APK_NAME}"
+          {
+            echo "### Debug APK listo para descargar"
+            echo "- **Versión:** \`${{ steps.meta.outputs.version }}\`"
+            echo "- **Rama:** \`${{ steps.meta.outputs.branch }}\`"
+            echo "- **Commit:** \`${{ steps.meta.outputs.short_sha }}\`"
+            echo "- **Archivo:** \`${APK_NAME}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
