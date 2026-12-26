@@ -385,6 +385,27 @@ class LineRepositoryTest {
         assertEquals(LineStatus.AVISO, mitre.status)
         assertEquals("Obras programadas en ramal", mitre.statusMessage)
     }
+
+    @Test
+    fun refreshLines_calledTwiceWithinTtl_throttlesDuplicateNetworkCalls() = runTest {
+        val baseTime = Instant.parse("2026-12-26T12:00:00Z")
+        repository.clock = Clock.fixed(baseTime, ZoneId.of("America/Argentina/Buenos_Aires"))
+        fakeSofseApiService.gerencias = listOf(
+            GerenciaDto(5, 1, "Mitre", GerenciaEstadoDto(1, "Normal", "#008A27"), emptyList())
+        )
+        fakeSofseApiService.ramalesByGerencia[5] = listOf(
+            RamalDto(9, 5, "Retiro-J.L. Suárez", 15, 1, 1, null, null, emptyList())
+        )
+
+        repository.refreshLines()
+        repository.refreshLines()
+        assertEquals(1, fakeSofseApiService.gerenciasCallCount)
+
+        // Advance clock past default 60s TTL
+        repository.clock = Clock.fixed(baseTime.plusSeconds(61), ZoneId.of("America/Argentina/Buenos_Aires"))
+        repository.refreshLines()
+        assertEquals(2, fakeSofseApiService.gerenciasCallCount)
+    }
 }
 
 private class FakeLineTestDao : LineDao {
@@ -415,9 +436,13 @@ private class FakeDatabaseSeeder : DatabaseSeeder(null, null) {
 
 private class FakeSofseApiTestService : SofseApiService {
     var gerencias: List<GerenciaDto> = emptyList()
+    var gerenciasCallCount: Int = 0
     val ramalesByGerencia = mutableMapOf<Int, List<RamalDto>>()
 
-    override suspend fun getGerencias(): List<GerenciaDto> = gerencias
+    override suspend fun getGerencias(): List<GerenciaDto> {
+        gerenciasCallCount++
+        return gerencias
+    }
     override suspend fun getRamales(idGerencia: Int?): List<RamalDto> =
         if (idGerencia != null) ramalesByGerencia[idGerencia] ?: emptyList() else ramalesByGerencia.values.flatten()
     override suspend fun getEstaciones(nombre: String?, idRamal: Int?): List<EstacionDto> = emptyList()

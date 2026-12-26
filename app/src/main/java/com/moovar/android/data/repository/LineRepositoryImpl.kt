@@ -18,11 +18,16 @@ import com.moovar.android.core.domain.repository.LineRepository
 import com.moovar.android.core.network.sofse.api.SofseApiService
 import com.moovar.android.core.network.sofse.dto.RamalDto
 import com.moovar.android.core.network.sofse.dto.SofseAlertaDto
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalTime
@@ -56,6 +61,11 @@ class LineRepositoryImpl @Inject constructor(
     }
 
     var clock: java.time.Clock = java.time.Clock.system(ARGENTINA_ZONE)
+    var minRefreshIntervalMs: Long = 60_000L
+
+    private val refreshMutex = Mutex()
+    @Volatile
+    private var lastRefreshAtMs: Long = 0L
 
     private enum class AlertCategory {
         INTERRUPTED,
@@ -68,17 +78,7 @@ class LineRepositoryImpl @Inject constructor(
         IGNORED
     }
 
-    private val repositoryScope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
-
     override fun observeLines(): Flow<Result<List<Line>>> = flow {
-        repositoryScope.launch {
-            try {
-                refreshLines()
-            } catch (e: Exception) {
-                Log.w(TAG, "Background line refresh failed: ${e.message}")
-            }
-        }
-
         emit(Result.Loading)
         lineDao.observeAll().collect { entities ->
             if (entities.isEmpty()) {
@@ -112,64 +112,80 @@ class LineRepositoryImpl @Inject constructor(
     }.flowOn(Dispatchers.IO)
 
     override suspend fun refreshLines() = withContext(Dispatchers.IO) {
-        try {
-            val gerencias = try {
-                sofseApiService.getGerencias()
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to get SOFSE gerencias: ${e.message}")
-                emptyList()
+        refreshMutex.withLock {
+            val nowMs = clock.millis()
+            if (lastRefreshAtMs > 0L && (nowMs - lastRefreshAtMs) < minRefreshIntervalMs) {
+                return@withLock
             }
 
-            val gerenciaMap = gerencias.associateBy { it.id }
+            try {
+                val gerencias = try {
+                    sofseApiService.getGerencias()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to get SOFSE gerencias: ${e.message}")
+                    emptyList()
+                }
 
-            // Get existing line entities to preserve names, colors, and order
-            val existing = lineDao.getAll()
-            if (existing.isEmpty()) return@withContext
+                if (gerencias.isEmpty()) return@withLock
 
-            val updated = kotlinx.coroutines.coroutineScope {
-                existing.map { entity ->
-                    async {
-                        if (entity.id in HIDDEN_LINE_IDS) {
-                            return@async entity
-                        }
+                val gerenciaMap = gerencias.associateBy { it.id }
 
-                        val gerenciaId = GERENCIA_TO_LINE.entries.firstOrNull { it.value == entity.id }?.key
-                        if (gerenciaId != null) {
-                            val gerencia = gerenciaMap[gerenciaId]
-                            if (gerencia != null) {
-                                val ramales = try {
-                                    sofseApiService.getRamales(idGerencia = gerencia.id)
-                                } catch (e: Exception) {
-                                    Log.w(TAG, "Failed to get ramales for gerencia $gerenciaId: ${e.message}")
-                                    null // Return null on error instead of emptyList
-                                }
+                // Get existing line entities to preserve names, colors, and order
+                val existing = lineDao.getAll()
+                if (existing.isEmpty()) return@withLock
 
-                                if (ramales == null) {
-                                    // On network error, retain existing status instead of declaring it NORMAL
-                                    entity
+                val updated = coroutineScope {
+                    existing.map { entity ->
+                        async {
+                            if (entity.id in HIDDEN_LINE_IDS) {
+                                return@async entity
+                            }
+
+                            val gerenciaId = GERENCIA_TO_LINE.entries.firstOrNull { it.value == entity.id }?.key
+                            if (gerenciaId != null) {
+                                val gerencia = gerenciaMap[gerenciaId]
+                                if (gerencia != null) {
+                                    val ramales = try {
+                                        sofseApiService.getRamales(idGerencia = gerencia.id)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        Log.w(TAG, "Failed to get ramales for gerencia $gerenciaId: ${e.message}")
+                                        null // Return null on error instead of emptyList
+                                    }
+
+                                    if (ramales == null) {
+                                        // On network error, retain existing status instead of declaring it NORMAL
+                                        entity
+                                    } else {
+                                        val lineAlerts = gerencia.alerta.filterNot { SofseAlertClassifier.isCudAlert(it.contenido) }
+                                        val (newStatus, newMsg) = evaluateLine(ramales, lineAlerts)
+
+                                        entity.copy(
+                                            status = newStatus,
+                                            statusMessage = newMsg,
+                                            lastUpdatedAt = clock.millis()
+                                        )
+                                    }
                                 } else {
-                                    val lineAlerts = gerencia.alerta.filterNot { SofseAlertClassifier.isCudAlert(it.contenido) }
-                                    val (newStatus, newMsg) = evaluateLine(ramales, lineAlerts)
-
-                                    entity.copy(
-                                        status = newStatus,
-                                        statusMessage = newMsg,
-                                        lastUpdatedAt = System.currentTimeMillis()
-                                    )
+                                    entity
                                 }
                             } else {
                                 entity
                             }
-                        } else {
-                            entity
                         }
-                    }
-                }.awaitAll()
-            }
+                    }.awaitAll()
+                }
 
-            lineDao.upsertAll(updated)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error refreshing lines: ${e.message}", e)
+                lineDao.upsertAll(updated)
+                lastRefreshAtMs = clock.millis()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error refreshing lines: ${e.message}", e)
+            }
         }
     }
 

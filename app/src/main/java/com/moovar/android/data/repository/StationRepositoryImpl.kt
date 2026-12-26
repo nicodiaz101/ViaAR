@@ -18,9 +18,13 @@ class StationRepositoryImpl @Inject constructor(
     private val branchDao: BranchDao
 ) : StationRepository {
 
+    companion object {
+        private val DIACRITICS_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
+    }
+
     private fun String.unaccent(): String {
         val temp = java.text.Normalizer.normalize(this, java.text.Normalizer.Form.NFD)
-        return Regex("\\p{InCombiningDiacriticalMarks}+").replace(temp, "")
+        return DIACRITICS_REGEX.replace(temp, "")
     }
 
     override suspend fun searchStations(query: String, branchId: String?): List<Station> = withContext(Dispatchers.IO) {

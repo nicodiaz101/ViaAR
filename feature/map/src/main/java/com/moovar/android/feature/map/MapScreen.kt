@@ -1,5 +1,6 @@
 package com.moovar.android.feature.map
 
+import android.graphics.drawable.Drawable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -43,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -53,11 +55,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.moovar.android.core.domain.model.Coordinates
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
+import java.io.File
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -70,6 +74,7 @@ fun MapScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val mapViewHolder = remember { arrayOfNulls<MapView>(1) }
+    val lastRenderedState = remember { arrayOfNulls<Triple<Coordinates, String, Drawable>>(1) }
 
     // Dynamic Material Expressive colors
     val primaryColor = MaterialTheme.colorScheme.primary.toArgb()
@@ -89,18 +94,6 @@ fun MapScreen(
         )
     }
 
-    // Breathing pulse animation for live GPS badge
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val liveDotAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "liveDotAlpha"
-    )
-
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -112,8 +105,10 @@ fun MapScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            mapViewHolder[0]?.onPause()
             mapViewHolder[0]?.onDetach()
             mapViewHolder[0] = null
+            lastRenderedState[0] = null
         }
     }
 
@@ -140,7 +135,13 @@ fun MapScreen(
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
-                    Configuration.getInstance().userAgentValue = "ViaAR/1.2"
+                    val osmConfig = Configuration.getInstance()
+                    osmConfig.userAgentValue = "ViaAR/1.2"
+                    osmConfig.osmdroidBasePath = File(ctx.cacheDir, "osmdroid")
+                    osmConfig.osmdroidTileCache = File(ctx.cacheDir, "osmdroid/tiles")
+                    osmConfig.tileFileSystemCacheMaxBytes = 32L * 1024L * 1024L
+                    osmConfig.tileFileSystemCacheTrimBytes = 24L * 1024L * 1024L
+                    osmConfig.cacheMapTileCount = 12
                     MapView(ctx).apply {
                         setMultiTouchControls(true)
                         setTileSource(TileSourceFactory.MAPNIK)
@@ -151,19 +152,23 @@ fun MapScreen(
                 update = { mapView ->
                     mapViewHolder[0] = mapView
                     uiState.coordinates?.let { coords ->
-                        val geoPoint = GeoPoint(coords.latitude, coords.longitude)
-                        mapView.controller.setCenter(geoPoint)
+                        val nextState = Triple(coords, uiState.title, markerDrawable)
+                        if (lastRenderedState[0] != nextState) {
+                            lastRenderedState[0] = nextState
+                            val geoPoint = GeoPoint(coords.latitude, coords.longitude)
+                            mapView.controller.setCenter(geoPoint)
 
-                        mapView.overlays.clear()
-                        val marker = Marker(mapView).apply {
-                            position = geoPoint
-                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                            icon = markerDrawable
-                            title = uiState.title
-                            snippet = "Tren en tiempo real"
+                            mapView.overlays.clear()
+                            val marker = Marker(mapView).apply {
+                                position = geoPoint
+                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                                icon = markerDrawable
+                                title = uiState.title
+                                snippet = "Tren en tiempo real"
+                            }
+                            mapView.overlays.add(marker)
+                            mapView.invalidate()
                         }
-                        mapView.overlays.add(marker)
-                        mapView.invalidate()
                     }
                 }
             )
@@ -226,11 +231,7 @@ fun MapScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .background(Color(0xFF2E7D32).copy(alpha = liveDotAlpha), CircleShape)
-                                    )
+                                    LivePulseDot()
                                     Text(
                                         text = "EN TIEMPO REAL",
                                         style = MaterialTheme.typography.labelSmall,
@@ -273,4 +274,24 @@ fun MapScreen(
             }
         }
     }
+}
+
+@Composable
+private fun LivePulseDot() {
+    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
+    val liveDotAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "liveDotAlpha"
+    )
+    Box(
+        modifier = Modifier
+            .size(8.dp)
+            .graphicsLayer { alpha = liveDotAlpha }
+            .background(Color(0xFF2E7D32), CircleShape)
+    )
 }

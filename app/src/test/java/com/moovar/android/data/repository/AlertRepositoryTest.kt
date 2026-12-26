@@ -166,6 +166,53 @@ class AlertRepositoryTest {
         assertEquals("mitre", alert.lineId)
         assertEquals(com.moovar.android.core.database.entity.AlertSeverity.INFO, alert.severity)
     }
+
+    @Test
+    fun refreshAlerts_noActiveAlertsReturned_clearsStaleCachedAlerts() = runTest {
+        fakeAlertDao.alerts.add(
+            AlertEntity(
+                id = "stale_1",
+                lineId = "mitre",
+                branchId = null,
+                title = "Línea Mitre",
+                description = "Alerta vieja",
+                severity = com.moovar.android.core.database.entity.AlertSeverity.WARNING,
+                publishedAt = 1000L,
+                expiresAt = null,
+                cachedAt = 1000L
+            )
+        )
+        fakeSofseApiService.gerencias = listOf(
+            GerenciaDto(5, 1, "Mitre", GerenciaEstadoDto(1, "Normal", "#008A27"), emptyList())
+        )
+        fakeSofseApiService.ramalesByGerencia[5] = listOf(
+            RamalDto(9, 5, "Retiro-J.L. Suárez", 15, 1, 1, null, null, emptyList())
+        )
+
+        repository.refreshAlerts()
+
+        assertTrue(fakeAlertDao.alerts.isEmpty())
+    }
+
+    @Test
+    fun refreshAlerts_calledTwiceWithinTtl_throttlesDuplicateNetworkCalls() = runTest {
+        val baseTime = Instant.parse("2026-12-26T12:00:00Z")
+        repository.clock = Clock.fixed(baseTime, ZoneId.of("America/Argentina/Buenos_Aires"))
+        fakeSofseApiService.gerencias = listOf(
+            GerenciaDto(5, 1, "Mitre", GerenciaEstadoDto(1, "Normal", "#008A27"), emptyList())
+        )
+        fakeSofseApiService.ramalesByGerencia[5] = listOf(
+            RamalDto(9, 5, "Retiro-J.L. Suárez", 15, 1, 1, null, null, emptyList())
+        )
+
+        repository.refreshAlerts()
+        repository.refreshAlerts()
+        assertEquals(1, fakeSofseApiService.gerenciasCallCount)
+
+        repository.clock = Clock.fixed(baseTime.plusSeconds(61), ZoneId.of("America/Argentina/Buenos_Aires"))
+        repository.refreshAlerts()
+        assertEquals(2, fakeSofseApiService.gerenciasCallCount)
+    }
 }
 
 private class FakeAlertTestDao : AlertDao {
@@ -198,9 +245,13 @@ private class FakeAlertTestDao : AlertDao {
 
 private class FakeSofseAlertTestService : SofseApiService {
     var gerencias: List<GerenciaDto> = emptyList()
+    var gerenciasCallCount: Int = 0
     val ramalesByGerencia = mutableMapOf<Int, List<RamalDto>>()
 
-    override suspend fun getGerencias(): List<GerenciaDto> = gerencias
+    override suspend fun getGerencias(): List<GerenciaDto> {
+        gerenciasCallCount++
+        return gerencias
+    }
     override suspend fun getRamales(idGerencia: Int?): List<RamalDto> =
         if (idGerencia != null) ramalesByGerencia[idGerencia] ?: emptyList() else ramalesByGerencia.values.flatten()
     override suspend fun getEstaciones(nombre: String?, idRamal: Int?): List<EstacionDto> = emptyList()

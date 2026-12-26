@@ -1,10 +1,8 @@
 package com.moovar.android.core.database
 
-import androidx.room.withTransaction
-
-
 import android.content.Context
 import android.util.Log
+import androidx.room.withTransaction
 import com.moovar.android.core.database.entity.AlertEntity
 import com.moovar.android.core.database.entity.AlertSeverity
 import com.moovar.android.core.database.entity.BranchEntity
@@ -12,16 +10,24 @@ import com.moovar.android.core.database.entity.LineEntity
 import com.moovar.android.core.database.entity.LineStatus
 import com.moovar.android.core.database.entity.NetworkType
 import com.moovar.android.core.database.entity.StationEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.io.InputStreamReader
 
 open class DatabaseSeeder(
     private val context: Context? = null,
     private val db: AppDatabase? = null
 ) {
+    companion object {
+        private val json = Json { ignoreUnknownKeys = true }
+    }
+
+    private val seedMutex = Mutex()
+
     open suspend fun seedInitialData() = withContext(Dispatchers.IO) {
         if (context == null || db == null) return@withContext
         val lineDao = db.lineDao()
@@ -29,29 +35,37 @@ open class DatabaseSeeder(
         val stationDao = db.stationDao()
         val alertDao = db.alertDao()
 
-        try {
-            val inputStream = context.assets.open("seed_data.json")
-            val jsonString = InputStreamReader(inputStream).readText()
-            val format = Json { ignoreUnknownKeys = true }
-            val seedData = format.decodeFromString<SeedData>(jsonString)
-
-            val lines = seedData.lines.map { it.toEntity() }
-            val branches = seedData.branches.map { it.toEntity() }
-            val stations = seedData.stations.map { it.toEntity() }
-            val alerts = seedData.alerts.map { it.toEntity() }
-
-            db.withTransaction {
-                lineDao.upsertAll(lines)
-                branchDao.upsertAll(branches)
-                stationDao.upsertAll(stations)
-                alertDao.deleteAll()
-                if (alerts.isNotEmpty()) {
-                    alertDao.upsertAll(alerts)
-                }
+        seedMutex.withLock {
+            if (lineDao.count() > 0 && branchDao.getAll().isNotEmpty()) {
+                return@withLock
             }
-            Log.d("DatabaseSeeder", "Seeded ${lines.size} lines, ${branches.size} branches, ${stations.size} stations, and ${alerts.size} alerts")
-        } catch (e: Exception) {
-            Log.e("DatabaseSeeder", "Error seeding data", e)
+
+            try {
+                val jsonString = context.assets.open("seed_data.json")
+                    .bufferedReader()
+                    .use { it.readText() }
+                val seedData = json.decodeFromString<SeedData>(jsonString)
+
+                val lines = seedData.lines.map { it.toEntity() }
+                val branches = seedData.branches.map { it.toEntity() }
+                val stations = seedData.stations.map { it.toEntity() }
+                val alerts = seedData.alerts.map { it.toEntity() }
+
+                db.withTransaction {
+                    lineDao.upsertAll(lines)
+                    branchDao.upsertAll(branches)
+                    stationDao.upsertAll(stations)
+                    alertDao.deleteAll()
+                    if (alerts.isNotEmpty()) {
+                        alertDao.upsertAll(alerts)
+                    }
+                }
+                Log.d("DatabaseSeeder", "Seeded ${lines.size} lines, ${branches.size} branches, ${stations.size} stations, and ${alerts.size} alerts")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("DatabaseSeeder", "Error seeding data", e)
+            }
         }
     }
 }
