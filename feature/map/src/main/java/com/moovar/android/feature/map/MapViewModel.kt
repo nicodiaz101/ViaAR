@@ -34,9 +34,22 @@ class MapViewModel @Inject constructor(
         rawTitle ?: "Ubicación del tren"
     }
 
+    private val validCoordinates: Coordinates? = if (
+        lat != null &&
+        lon != null &&
+        lat.isFinite() &&
+        lon.isFinite() &&
+        lat in -90.0..90.0 &&
+        lon in -180.0..180.0
+    ) {
+        Coordinates(lat, lon)
+    } else {
+        null
+    }
+
     private val _uiState = MutableStateFlow(
         MapUiState(
-            coordinates = if (lat != null && lon != null) Coordinates(lat, lon) else null,
+            coordinates = validCoordinates,
             title = title
         )
     )

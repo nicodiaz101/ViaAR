@@ -1,9 +1,13 @@
 package com.moovar.android.core.network.sofse
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.IOException
+import java.security.GeneralSecurityException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -11,16 +15,40 @@ import javax.inject.Singleton
 class TokenStorage @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
-    private val masterKey by lazy {
-        MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
+    @Volatile
+    private var cachedPrefs: SharedPreferences? = null
+
+    private fun getPrefs(): SharedPreferences {
+        cachedPrefs?.let { return it }
+        return synchronized(this) {
+            cachedPrefs ?: createEncryptedPrefsWithRecovery().also { cachedPrefs = it }
+        }
     }
 
-    private val sharedPreferences by lazy {
-        EncryptedSharedPreferences.create(
+    private fun createEncryptedPrefsWithRecovery(): SharedPreferences {
+        return try {
+            createEncryptedPrefs()
+        } catch (e: GeneralSecurityException) {
+            Log.w(TAG, "EncryptedSharedPreferences corrupted, resetting: ${e.message}")
+            resetAndRecreatePrefs()
+        } catch (e: IOException) {
+            Log.w(TAG, "EncryptedSharedPreferences I/O error, resetting: ${e.message}")
+            resetAndRecreatePrefs()
+        }
+    }
+
+    private fun resetAndRecreatePrefs(): SharedPreferences {
+        context.deleteSharedPreferences(PREFS_NAME)
+        return createEncryptedPrefs()
+    }
+
+    private fun createEncryptedPrefs(): SharedPreferences {
+        val masterKey = MasterKey.Builder(context)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        return EncryptedSharedPreferences.create(
             context,
-            "sofse_auth_prefs",
+            PREFS_NAME,
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
@@ -28,18 +56,20 @@ class TokenStorage @Inject constructor(
     }
 
     fun saveToken(token: String) {
-        sharedPreferences.edit().putString(KEY_TOKEN, token).apply()
+        getPrefs().edit().putString(KEY_TOKEN, token).apply()
     }
 
     fun getToken(): String? {
-        return sharedPreferences.getString(KEY_TOKEN, null)
+        return getPrefs().getString(KEY_TOKEN, null)
     }
 
     fun clearToken() {
-        sharedPreferences.edit().remove(KEY_TOKEN).apply()
+        getPrefs().edit().remove(KEY_TOKEN).apply()
     }
 
     companion object {
+        private const val TAG = "TokenStorage"
+        private const val PREFS_NAME = "sofse_auth_prefs"
         private const val KEY_TOKEN = "token"
     }
 }
