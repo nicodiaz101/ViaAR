@@ -105,6 +105,8 @@ class DeparturesViewModel @Inject constructor(
             try {
                 val branches = getBranchesByLineUseCase(lineId)
                 _uiState.update { it.copy(branches = branches) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update { it.copy(error = e.message) }
             }
@@ -324,7 +326,9 @@ class DeparturesViewModel @Inject constructor(
             viewModelScope.launch(Dispatchers.Default) {
                 try {
                     toggleFavoriteUseCase(origin, destination, lineName)
-                } catch (e: Exception) {
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
                     // Ignore error for now
                 }
             }

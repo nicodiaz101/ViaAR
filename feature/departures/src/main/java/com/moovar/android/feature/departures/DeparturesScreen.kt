@@ -16,8 +16,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -50,7 +50,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.moovar.android.core.domain.model.DepartureMode
 import com.moovar.android.feature.departures.components.AlertsBanner
 import com.moovar.android.feature.departures.components.DepartureTicketCard
@@ -78,6 +81,7 @@ fun DeparturesScreen(
     selectedDestName: String? = null
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val argentinaZone = remember { ZoneId.of("America/Argentina/Buenos_Aires") }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
@@ -99,16 +103,18 @@ fun DeparturesScreen(
         "${effectiveScheduledDateTime.format(DateTimeFormatter.ofPattern("HH:mm"))} hs"
     }
 
-    LaunchedEffect(viewModel) {
-        viewModel.events.collect { event ->
-            when (event) {
-                is DeparturesUiEvent.NavigateToAlerts -> onNavigateToAlerts(event.lineId)
-                is DeparturesUiEvent.NavigateToJourney -> onNavigateToJourney(event.serviceId)
-                is DeparturesUiEvent.NavigateToMap -> onNavigateToMap(
-                    event.coordinates.latitude,
-                    event.coordinates.longitude,
-                    event.title
-                )
+    LaunchedEffect(viewModel, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.events.collect { event ->
+                when (event) {
+                    is DeparturesUiEvent.NavigateToAlerts -> onNavigateToAlerts(event.lineId)
+                    is DeparturesUiEvent.NavigateToJourney -> onNavigateToJourney(event.serviceId)
+                    is DeparturesUiEvent.NavigateToMap -> onNavigateToMap(
+                        event.coordinates.latitude,
+                        event.coordinates.longitude,
+                        event.title
+                    )
+                }
             }
         }
     }
@@ -131,7 +137,7 @@ fun DeparturesScreen(
                 title = { Text(uiState.line?.name ?: "Horarios") },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Atrás")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás")
                     }
                 },
                 actions = {

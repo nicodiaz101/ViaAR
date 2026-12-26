@@ -9,16 +9,17 @@ import com.moovar.android.core.domain.repository.AlertRepository
 import com.moovar.android.core.domain.repository.LineRepository
 import com.moovar.android.core.domain.usecase.GetLinesStatusUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-@androidx.compose.runtime.Immutable
+@Immutable
 data class HomeUiState(
     val lines: List<Line> = emptyList(),
     val isLoading: Boolean = false,
@@ -27,38 +28,40 @@ data class HomeUiState(
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
-    private val getLinesStatusUseCase: GetLinesStatusUseCase,
+    getLinesStatusUseCase: GetLinesStatusUseCase,
     private val lineRepository: LineRepository,
     private val alertRepository: AlertRepository
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(HomeUiState(isLoading = true))
-    val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+    val uiState: StateFlow<HomeUiState> = getLinesStatusUseCase()
+        .map { result ->
+            when (result) {
+                is Result.Success -> HomeUiState(lines = result.data, isLoading = false, error = null)
+                is Result.Error -> HomeUiState(error = result.message, isLoading = false)
+                is Result.Loading -> HomeUiState(isLoading = true)
+            }
+        }
+        .catch { e -> emit(HomeUiState(error = e.message, isLoading = false)) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = HomeUiState(isLoading = true)
+        )
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 lineRepository.refreshLines()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
             try {
                 alertRepository.refreshAlerts()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
-        }
-
-        viewModelScope.launch {
-            getLinesStatusUseCase()
-                .catch { e -> _uiState.update { it.copy(error = e.message, isLoading = false) } }
-                .collect { result ->
-                    _uiState.update {
-                        when (result) {
-                            is Result.Success -> it.copy(lines = result.data, isLoading = false, error = null)
-                            is Result.Error -> it.copy(error = result.message, isLoading = false)
-                            is Result.Loading -> it.copy(isLoading = true)
-                        }
-                    }
-                }
         }
     }
 }
