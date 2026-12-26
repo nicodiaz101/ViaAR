@@ -14,6 +14,7 @@ import com.moovar.android.core.domain.model.NetworkType
 import com.moovar.android.core.domain.model.StopState
 import com.moovar.android.core.domain.repository.DepartureRepository
 import com.moovar.android.core.network.sofse.api.SofseApiService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -45,6 +46,7 @@ class DepartureRepositoryImpl @Inject constructor(
         private val TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm")
         private val DATE_API_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd")
         private val DATE_DISPLAY_FORMATTER = DateTimeFormatter.ofPattern("dd/MM")
+        private const val SCHEDULED_WINDOW_HOURS = 2L
 
         private val WHITESPACE_REGEX = Regex("\\s+")
         private val PARENTHESES_REGEX = Regex("\\s*\\([^)]*\\)")
@@ -546,7 +548,34 @@ class DepartureRepositoryImpl @Inject constructor(
                 )
             }
 
-            val sortedResults = arribosResponse.results.sortedBy { item ->
+            val windowStart = departureTime.withSecond(0).withNano(0)
+                .atZone(ARGENTINA_ZONE)
+                .toInstant()
+            val windowEnd = windowStart.plus(Duration.ofHours(SCHEDULED_WINDOW_HOURS))
+            val endHora = windowEnd.atZone(ARGENTINA_ZONE).format(TIME_FORMATTER)
+
+            val filteredByWindow = arribosResponse.results.filter { item ->
+                val iso = item.arribo?.salida?.programada ?: item.arribo?.llegada?.programada
+                if (iso.isNullOrBlank()) {
+                    true
+                } else {
+                    try {
+                        val instant = Instant.parse(iso)
+                        !instant.isBefore(windowStart) && !instant.isAfter(windowEnd)
+                    } catch (_: Exception) {
+                        true
+                    }
+                }
+            }
+
+            if (filteredByWindow.isEmpty()) {
+                val destText = if (destStation != null) " hacia ${destStation.name}" else ""
+                return Result.Error(
+                    "No hay servicios programados$destText entre las $hora y las $endHora hs del $displayDate."
+                )
+            }
+
+            val sortedResults = filteredByWindow.sortedBy { item ->
                 val iso = item.arribo?.salida?.programada ?: item.arribo?.llegada?.programada
                 if (!iso.isNullOrBlank()) {
                     try { Instant.parse(iso).toEpochMilli() } catch (_: Exception) { Long.MAX_VALUE }
@@ -574,8 +603,11 @@ class DepartureRepositoryImpl @Inject constructor(
             if (scheduledDepartures.isNotEmpty()) {
                 Result.Success(scheduledDepartures)
             } else {
-                Result.Error("No se encontraron servicios programados hacia ese destino para la fecha y hora seleccionadas")
+                val destText = if (destStation != null) " hacia ${destStation.name}" else ""
+                Result.Error("No se encontraron servicios programados$destText entre las $hora y las $endHora hs del $displayDate.")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "SOFSE scheduled API call failed for ${originStation.name}: ${e.message}", e)
             Result.Error("Error de conexión con SOFSE")

@@ -277,6 +277,78 @@ class DepartureRepositoryTest {
         assertTrue(message.contains("Tigre"))
     }
 
+    @Test
+    fun getDepartures_scheduledMode_filtersToTwoHourWindowInclusive() = runTest {
+        // Requested: 2026-12-26 09:00 ART (12:00Z) -> Window: 09:00 (12:00Z) to 11:00 (14:00Z)
+        fun makeResult(numero: Int, salidaIso: String) = ArriboResultDto(
+            arribo = ArriboDetalleDto(
+                nombre = "Belgrano C",
+                salida = HorarioDetalleDto(programada = salidaIso),
+                anden = AndenDto(1, "1")
+            ),
+            servicio = ServicioDetalleDto(
+                numero = numero,
+                ramal = RamalInfo(5, "Retiro-Tigre"),
+                hasta = PuntoEstacionDto(nombre = "Tigre", idElemento = 389)
+            )
+        )
+
+        fakeSofseApiService.arribosByStation["34"] = ArribosResponseDto(
+            results = listOf(
+                makeResult(1, "2026-12-26T11:59:00.000Z"), // 08:59 - before window (exclude)
+                makeResult(2, "2026-12-26T12:00:00.000Z"), // 09:00 - start boundary (include)
+                makeResult(3, "2026-12-26T13:30:00.000Z"), // 10:30 - inside window (include)
+                makeResult(4, "2026-12-26T14:00:00.000Z"), // 11:00 - end boundary (include)
+                makeResult(5, "2026-12-26T14:01:00.000Z"), // 11:01 - after window (exclude)
+                makeResult(6, "2026-12-26T16:00:00.000Z")  // 13:00 - way after (exclude)
+            )
+        )
+
+        val result = repository.getDepartures(
+            originId = "stn_belgrano_c",
+            destinationId = "stn_tigre",
+            departureTime = LocalDateTime.of(2026, 12, 26, 9, 0),
+            mode = DepartureMode.SCHEDULED
+        )
+
+        assertTrue(result is Result.Success)
+        val times = (result as Result.Success<List<Departure>>).data.map { it.scheduledTime }
+        assertEquals(listOf("09:00", "10:30", "11:00"), times)
+    }
+
+    @Test
+    fun getDepartures_scheduledMode_onlyServicesOutsideWindow_returnsWindowError() = runTest {
+        fakeSofseApiService.arribosByStation["34"] = ArribosResponseDto(
+            results = listOf(
+                ArriboResultDto(
+                    arribo = ArriboDetalleDto(
+                        nombre = "Belgrano C",
+                        salida = HorarioDetalleDto(programada = "2026-12-26T15:30:00.000Z") // 12:30 ART
+                    ),
+                    servicio = ServicioDetalleDto(
+                        numero = 99,
+                        ramal = RamalInfo(5, "Retiro-Tigre"),
+                        hasta = PuntoEstacionDto(nombre = "Tigre", idElemento = 389)
+                    )
+                )
+            )
+        )
+
+        val result = repository.getDepartures(
+            originId = "stn_belgrano_c",
+            destinationId = "stn_tigre",
+            departureTime = LocalDateTime.of(2026, 12, 26, 9, 0),
+            mode = DepartureMode.SCHEDULED
+        )
+
+        assertTrue(result is Result.Error)
+        val message = (result as Result.Error).message
+        assertTrue(message.contains("09:00"))
+        assertTrue(message.contains("11:00"))
+        assertTrue(message.contains("26/12"))
+        assertTrue(message.contains("Tigre"))
+    }
+
     // ==========================================
     // Fakes
     // ==========================================
